@@ -30,6 +30,8 @@ pub struct Settings {
     pub maximized: bool,
     /// Whether the exported HTML report is opened in the default browser.
     pub open_report_after_export: bool,
+    /// Whether rows use near-black text for maximum readability.
+    pub high_contrast: bool,
 }
 
 impl Default for Settings {
@@ -41,6 +43,7 @@ impl Default for Settings {
             window_height: DEFAULT_WINDOW_HEIGHT,
             maximized: false,
             open_report_after_export: true,
+            high_contrast: false,
         }
     }
 }
@@ -132,8 +135,11 @@ fn serialize_settings(settings: &Settings) -> String {
         sanitize_size(settings.window_width, settings.window_height);
 
     format!(
-        "{{\n  \"version\": {SETTINGS_VERSION},\n  \"last_folder\": {last_folder},\n  \"recursive\": {},\n  \"window_width\": {window_width},\n  \"window_height\": {window_height},\n  \"maximized\": {},\n  \"open_report_after_export\": {}\n}}\n",
-        settings.recursive, settings.maximized, settings.open_report_after_export
+        "{{\n  \"version\": {SETTINGS_VERSION},\n  \"last_folder\": {last_folder},\n  \"recursive\": {},\n  \"window_width\": {window_width},\n  \"window_height\": {window_height},\n  \"maximized\": {},\n  \"open_report_after_export\": {},\n  \"high_contrast\": {}\n}}\n",
+        settings.recursive,
+        settings.maximized,
+        settings.open_report_after_export,
+        settings.high_contrast
     )
 }
 
@@ -204,6 +210,7 @@ fn parse_settings(content: &str) -> Option<Settings> {
             "open_report_after_export" => {
                 settings.open_report_after_export = parser.parse_bool()?
             }
+            "high_contrast" => settings.high_contrast = parser.parse_bool()?,
             "version" => {
                 let _ = parser.parse_integer()?;
             }
@@ -449,6 +456,7 @@ mod tests {
         assert_eq!(settings.window_height, DEFAULT_WINDOW_HEIGHT);
         assert!(!settings.maximized);
         assert!(settings.open_report_after_export);
+        assert!(!settings.high_contrast);
     }
 
     #[test]
@@ -461,6 +469,7 @@ mod tests {
             window_height: 820,
             maximized: true,
             open_report_after_export: false,
+            high_contrast: true,
         };
 
         save_to(&path, &settings).unwrap();
@@ -522,6 +531,7 @@ mod tests {
         assert_eq!(settings.window_height, DEFAULT_WINDOW_HEIGHT);
         assert!(settings.maximized);
         assert!(settings.open_report_after_export);
+        assert!(!settings.high_contrast);
     }
 
     #[test]

@@ -22,7 +22,8 @@
 - Windows 10/11.
 - Rust 1.88 trở lên (dự án đã được kiểm tra với Rust 1.98, target
   `x86_64-pc-windows-gnu`).
-- Không cần cài thêm runtime; bản release là một tệp `.exe` độc lập.
+- Không cần cài thêm runtime; bản release là một tệp `.exe` độc lập (~2,5 MB),
+  có biểu tượng riêng trên thanh tiêu đề và thanh tác vụ.
 - Giao diện tự thích ứng với tỉ lệ hiển thị (DPI) của Windows, tự giãn bố cục khi
   thay đổi kích thước hoặc phóng to cửa sổ.
 
@@ -103,6 +104,8 @@ tiếp. Mọi hoạt động đều offline, không gọi mạng.
      và **A4** (số trang A4 quy đổi theo diện tích).
    - **Nháy đúp** một hàng để mở tệp PDF bằng ứng dụng mặc định.
    - **Nháy chuột phải** để mở tệp, mở thư mục chứa tệp hoặc sao chép đường dẫn.
+    - Ô **Chữ tương phản cao** đổi chữ trong bảng sang đen đậm trên nền màu
+      cấp thư mục (dễ đọc hơn, vẫn phân biệt cấp bằng màu nền).
 7. Nhấn **So sánh với lần trước…** sau lần quét thứ hai trở đi để xem tệp nào
    được thêm/mất/đổi số trang so với lần quét trước cùng thư mục. Lịch sử các
    lần quét được lưu tại `%APPDATA%\PDF Tool\history.jsonl` (tối đa 200 dòng).
@@ -168,6 +171,10 @@ và không dùng OCR.
 - Liên kết tượng trưng (symlink) được bỏ qua để tránh vòng lặp thư mục.
 - Ứng dụng chỉ đếm trang (không OCR, không đọc nội dung) và không dùng bất kỳ
   dịch vụ trực tuyến nào.
+- Biểu tượng `.ico` được nhúng vào `.exe` nên hiển thị trên thanh tiêu đề và
+  thanh tác vụ. Thông tin phiên bản trong Properties > Details của Explorer
+  chưa có vì toolchain GNU hiện tại không kèm `windres` (có thể bổ sung khi
+  build bằng MSVC/`embed-resource`).
 
 ## Kiểm thử
 
@@ -178,8 +185,8 @@ cargo test
 - Unit test trong `src/` kiểm tra quét đệ quy, quét song song, timeout/hủy, xử lý
   PDF hỏng, phân cấp thư mục, **metadata khổ trang/A4/mã hoá**, nội dung cây/nhóm
   trong HTML, CSV, **báo cáo JSON**, **lịch sử và so sánh hai lần quét**, tên tệp
-  báo cáo duy nhất, thư mục dự phòng, đọc/ghi thiết lập, **lọc/tìm kiếm/sắp xếp**
-  và màu/nhãn trong giao diện.
+  báo cáo duy nhất, thư mục dự phòng, đọc/ghi thiết lập, **lọc/tìm kiếm/sắp xếp**,
+  **tương phản cao**, **crash log** và màu/nhãn trong giao diện.
 - `src/cli.rs` có test riêng cho phân tích tham số và chạy quét headless.
 - `tests/scan_report_flow.rs` kiểm tra luồng tích hợp quét → xuất báo cáo qua API
   công khai của thư viện.
@@ -194,3 +201,19 @@ cargo test
 
   Script dùng thư mục tạm trong `%TEMP%`, tự sao lưu/khôi phục thiết lập hiện có
   và tạm di chuyển chuột vài giây để kiểm tra menu/nháy đúp.
+
+## Gói portable và CI
+
+```powershell
+# Build release + đóng gói ZIP portable vào dist\
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1
+```
+
+Kết quả: `dist\PDF-Tool-v<version>-win64.zip` gồm `pdf-tool.exe`,
+`assets\app.ico` và `README.md` — giải nén ở đâu cũng chạy được, không cần cài
+đặt (thiết lập lưu ở `%APPDATA%\PDF Tool`, crash log ở
+`%LOCALAPPDATA%\PDF Tool\crash.log` nếu chẳng may có lỗi nghiêm trọng).
+
+Workflow `.github/workflows/ci.yml` chạy trên mỗi push/PR: `cargo fmt --check`,
+`cargo clippy --all-targets -- -D warnings`, `cargo test`, build release và
+đóng gói ZIP (tải lên dạng artifact).

@@ -4,6 +4,7 @@
 //! modules. Keeping scanning and reporting here makes them easy to test without
 //! opening a window.
 
+pub mod crash_log;
 pub mod history;
 pub mod report;
 pub mod scan;

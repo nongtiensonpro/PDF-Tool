@@ -6,6 +6,8 @@ mod ui;
 use std::path::PathBuf;
 
 fn main() {
+    pdf_tool::crash_log::install_panic_hook();
+
     let raw: Vec<String> = std::env::args_os()
         .skip(1)
         .map(|arg| arg.to_string_lossy().into_owned())

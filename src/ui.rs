@@ -61,6 +61,11 @@ const LEVEL3_INK: [u8; 3] = [86, 55, 138];
 const ERROR_BG: [u8; 3] = [255, 235, 232];
 const ERROR_INK: [u8; 3] = [138, 28, 19];
 
+/// High-contrast ink used when the accessibility toggle is on. Backgrounds
+/// stay the same so folder levels remain distinguishable by colour.
+const HIGH_CONTRAST_INK: [u8; 3] = [17, 17, 17];
+const HIGH_CONTRAST_ERROR_INK: [u8; 3] = [122, 20, 0];
+
 const LEGEND: [(&str, [u8; 3]); 5] = [
     ("GỐC", ROOT_BG),
     ("CẤP 1", LEVEL1_BG),
@@ -85,9 +90,24 @@ impl RowStyle {
     }
 
     /// Returns `(background, text)` colors for the row.
-    fn colors(self) -> ([u8; 3], [u8; 3]) {
+    fn colors(self, high_contrast: bool) -> ([u8; 3], [u8; 3]) {
         if self.error {
-            return (ERROR_BG, ERROR_INK);
+            return if high_contrast {
+                (ERROR_BG, HIGH_CONTRAST_ERROR_INK)
+            } else {
+                (ERROR_BG, ERROR_INK)
+            };
+        }
+        if high_contrast {
+            return (
+                match self.depth {
+                    0 => ROOT_BG,
+                    1 => LEVEL1_BG,
+                    2 => LEVEL2_BG,
+                    _ => LEVEL3_BG,
+                },
+                HIGH_CONTRAST_INK,
+            );
         }
 
         match self.depth {
@@ -337,6 +357,7 @@ struct Ui {
     results_hint: nwg::Label,
     search_input: nwg::TextInput,
     errors_only_check: nwg::CheckBox,
+    contrast_check: nwg::CheckBox,
     compare_button: nwg::Button,
     legend: Vec<nwg::Label>,
     list: nwg::ListView,
@@ -346,6 +367,9 @@ struct Ui {
     csv_button: nwg::Button,
     notice: nwg::Notice,
     window: nwg::Window,
+    /// Application icon (embedded from `assets/app.ico`). Kept alive for
+    /// the whole lifetime of the window; dropping it would destroy the icon.
+    _icon: Option<nwg::Icon>,
 }
 
 /// Restored window size in logical pixels, limited to the primary monitor so
@@ -662,6 +686,16 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .map_err(|err| format!("Không tạo được nút so sánh: {err}"))?;
     compare_button.set_enabled(false);
 
+    let mut contrast_check = nwg::CheckBox::default();
+    nwg::CheckBox::builder()
+        .text("Chữ tương phản cao")
+        .check_state(check_state(settings.high_contrast))
+        .position((640, 319))
+        .size((220, 24))
+        .parent(&window)
+        .build(&mut contrast_check)
+        .map_err(|err| format!("Không tạo được tuỳ chọn tương phản: {err}"))?;
+
     let mut list = nwg::ListView::default();
     nwg::ListView::builder()
         .list_style(nwg::ListViewStyle::Detailed)
@@ -721,6 +755,19 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .build(&mut notice)
         .map_err(|err| format!("Không tạo được bộ nhận thông báo: {err}"))?;
 
+    // Embedded icon for the title bar and the taskbar. Failures are
+    // non-fatal: the window simply keeps the default system icon.
+    let app_icon = match nwg::Icon::from_bin(include_bytes!("../assets/app.ico")) {
+        Ok(icon) => {
+            window.set_icon(Some(&icon));
+            Some(icon)
+        }
+        Err(err) => {
+            eprintln!("Không tải được biểu tượng ứng dụng: {err}");
+            None
+        }
+    };
+
     let ui = Ui {
         title,
         subtitle,
@@ -748,6 +795,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         results_hint,
         search_input,
         errors_only_check,
+        contrast_check,
         compare_button,
         legend,
         list,
@@ -757,6 +805,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         csv_button,
         notice,
         window,
+        _icon: app_icon,
     };
 
     let (width, height) = ui.window.size();
@@ -860,10 +909,12 @@ fn layout(ui: &Ui, width: i32, height: i32) {
 
     ui.search_input.set_position(MARGIN, 318);
     ui.search_input
-        .set_size((full_width - 400).max(220) as u32, 26);
-    ui.errors_only_check
-        .set_position(MARGIN + (full_width - 400).max(220) + 10, 319);
+        .set_size((full_width - 610).max(220) as u32, 26);
+    let filter_x = MARGIN + (full_width - 610).max(220) + 10;
+    ui.errors_only_check.set_position(filter_x, 319);
     ui.errors_only_check.set_size(170, 24);
+    ui.contrast_check.set_position(filter_x + 180, 319);
+    ui.contrast_check.set_size(210, 24);
     ui.compare_button.set_position(width - MARGIN - 200, 316);
     ui.compare_button.set_size(200, 30);
 
@@ -932,6 +983,10 @@ struct AppState {
     sort_ascending: bool,
     filter_text: String,
     errors_only: bool,
+    high_contrast: bool,
+    /// Shared with the raw custom-draw hook so toggling contrast repaints
+    /// immediately without rebuilding the row list.
+    contrast_cell: Rc<Cell<bool>>,
     progress_total: usize,
     progress_done: usize,
     live_pages: u64,
@@ -963,6 +1018,8 @@ impl AppState {
             sort_ascending: true,
             filter_text: String::new(),
             errors_only: false,
+            high_contrast: settings.high_contrast,
+            contrast_cell: Rc::new(Cell::new(settings.high_contrast)),
             progress_total: 0,
             progress_done: 0,
             live_pages: 0,
@@ -1048,6 +1105,14 @@ fn handle_event(
                 let checked = ui.errors_only_check.check_state() == nwg::CheckBoxState::Checked;
                 state.borrow_mut().errors_only = checked;
                 refresh_list(ui, state);
+            } else if handle == ui.contrast_check.handle {
+                let checked = ui.contrast_check.check_state() == nwg::CheckBoxState::Checked;
+                {
+                    let mut state = state.borrow_mut();
+                    state.high_contrast = checked;
+                    state.contrast_cell.set(checked);
+                }
+                ui.list.invalidate();
             }
         }
         Event::OnTextInput if handle == ui.search_input.handle => {
@@ -1073,6 +1138,7 @@ fn handle_event(
                 maximized: state.maximized,
                 open_report_after_export: ui.auto_open_check.check_state()
                     == nwg::CheckBoxState::Checked,
+                high_contrast: ui.contrast_check.check_state() == nwg::CheckBoxState::Checked,
             };
             if let Err(err) = settings::save(&settings) {
                 eprintln!("Không lưu được thiết lập: {err}");
@@ -1356,6 +1422,7 @@ fn set_scanning_ui(ui: &Ui, scanning: bool) {
     ui.auto_open_check.set_enabled(!scanning);
     ui.search_input.set_enabled(!scanning);
     ui.errors_only_check.set_enabled(!scanning);
+    ui.contrast_check.set_enabled(!scanning);
     ui.scan_button.set_enabled(!scanning);
     ui.cancel_button.set_enabled(scanning);
     ui.html_button.set_enabled(false);
@@ -1772,6 +1839,7 @@ fn install_window_hooks(
     row_styles: Rc<RefCell<Vec<RowStyle>>>,
     row_paths: Rc<RefCell<Vec<PathBuf>>>,
     rule_rect: Rc<Cell<(i32, i32, i32, i32)>>,
+    high_contrast: Rc<Cell<bool>>,
 ) -> Result<nwg::RawEventHandler, String> {
     let list_handle = ui
         .list
@@ -1828,7 +1896,7 @@ fn install_window_hooks(
                                 return Some(CDRF_DODEFAULT);
                             };
 
-                            let (background, ink) = style.colors();
+                            let (background, ink) = style.colors(high_contrast.get());
                             draw.clrText = colorref(ink);
                             draw.clrTextBk = colorref(background);
                             return Some(CDRF_NEWFONT);
@@ -2252,13 +2320,15 @@ pub fn run(initial_folder: Option<PathBuf>) {
     let row_styles = Rc::clone(&state.borrow().row_styles);
     let row_paths = Rc::clone(&state.borrow().row_paths);
     let rule_rect = Rc::clone(&ui.rule_rect);
-    let paint_handler = match install_window_hooks(&ui, row_styles, row_paths, rule_rect) {
-        Ok(handler) => Some(handler),
-        Err(err) => {
-            eprintln!("{err}");
-            None
-        }
-    };
+    let contrast_cell = Rc::clone(&state.borrow().contrast_cell);
+    let paint_handler =
+        match install_window_hooks(&ui, row_styles, row_paths, rule_rect, contrast_cell) {
+            Ok(handler) => Some(handler),
+            Err(err) => {
+                eprintln!("{err}");
+                None
+            }
+        };
     let shortcut_handlers = install_shortcuts(&ui, &state);
 
     if saved_settings.maximized {
@@ -2317,14 +2387,27 @@ mod tests {
         let deep = RowStyle::from_file(&file(r"A\B\C\three.pdf", None));
         let error = RowStyle::from_file(&file(r"A\B\broken.pdf", Some("hỏng")));
 
-        let colors = [root, level1, level2, deep, error].map(RowStyle::colors);
+        let colors = [root, level1, level2, deep, error].map(|style| style.colors(false));
         for (index, color) in colors.iter().enumerate() {
             assert!(
                 !colors[..index].contains(color),
                 "row color {index} is not unique"
             );
         }
-        assert_eq!(error.colors(), (ERROR_BG, ERROR_INK));
+        assert_eq!(error.colors(false), (ERROR_BG, ERROR_INK));
+    }
+
+    #[test]
+    fn high_contrast_uses_near_black_text_on_level_backgrounds() {
+        let root = RowStyle::from_file(&file("root.pdf", None));
+        let level1 = RowStyle::from_file(&file(r"A\one.pdf", None));
+        let error = RowStyle::from_file(&file(r"A\broken.pdf", Some("hỏng")));
+
+        assert_eq!(root.colors(true), (ROOT_BG, HIGH_CONTRAST_INK));
+        assert_eq!(level1.colors(true), (LEVEL1_BG, HIGH_CONTRAST_INK));
+        assert_eq!(error.colors(true), (ERROR_BG, HIGH_CONTRAST_ERROR_INK));
+        // Backgrounds are unchanged so levels stay distinguishable.
+        assert_eq!(root.colors(true).0, root.colors(false).0);
     }
 
     #[test]
