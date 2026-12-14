@@ -36,17 +36,19 @@ use pdf_tool::util::{format_bytes, format_number, format_system_time_short, trun
 const WINDOW_TITLE: &str = "PDF Tool – Đếm số trang PDF";
 const MARGIN: i32 = 20;
 const BOTTOM_BUTTONS_WIDTH: i32 = 411;
-const LIST_TOP: i32 = 316;
+const LIST_TOP: i32 = 352;
 const LIST_BOTTOM_SPACE: i32 = 76;
 const RULE_Y: i32 = 80;
 const RULE_COLOR: [u8; 3] = [220, 227, 232];
 
 const COL_STT: i32 = 40;
-const COL_FOLDER: i32 = 240;
+const COL_FOLDER: i32 = 200;
 const COL_PAGES: i32 = 64;
 const COL_SIZE: i32 = 90;
 const COL_MODIFIED: i32 = 112;
 const COL_STATUS: i32 = 140;
+const COL_PAGESIZE: i32 = 96;
+const COL_A4: i32 = 64;
 
 const ROOT_BG: [u8; 3] = [226, 244, 240];
 const ROOT_INK: [u8; 3] = [10, 79, 86];
@@ -329,8 +331,13 @@ struct Ui {
     errors_value: nwg::Label,
     size_caption: nwg::Label,
     size_value: nwg::Label,
+    a4_caption: nwg::Label,
+    a4_value: nwg::Label,
     results_title: nwg::Label,
     results_hint: nwg::Label,
+    search_input: nwg::TextInput,
+    errors_only_check: nwg::CheckBox,
+    compare_button: nwg::Button,
     legend: Vec<nwg::Label>,
     list: nwg::ListView,
     status_label: nwg::Label,
@@ -568,6 +575,26 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .build(&mut size_value)
         .map_err(|err| format!("Không tạo được giá trị dung lượng: {err}"))?;
 
+    let mut a4_caption = nwg::Label::default();
+    nwg::Label::builder()
+        .text("TRANG A4 QUY ĐỔI")
+        .position((MARGIN, 240))
+        .size((220, 16))
+        .font(Some(&fonts.caption))
+        .parent(&window)
+        .build(&mut a4_caption)
+        .map_err(|err| format!("Không tạo được nhãn trang A4: {err}"))?;
+
+    let mut a4_value = nwg::Label::default();
+    nwg::Label::builder()
+        .text("0")
+        .position((MARGIN, 256))
+        .size((220, 30))
+        .font(Some(&fonts.value))
+        .parent(&window)
+        .build(&mut a4_value)
+        .map_err(|err| format!("Không tạo được giá trị trang A4: {err}"))?;
+
     let mut results_title = nwg::Label::default();
     nwg::Label::builder()
         .text("Kết quả chi tiết")
@@ -604,6 +631,36 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
             .map_err(|err| format!("Không tạo được chú thích màu: {err}"))?;
         legend.push(chip);
     }
+
+    let mut search_input = nwg::TextInput::default();
+    nwg::TextInput::builder()
+        .text("")
+        .placeholder_text(Some("Tìm theo tên tệp hoặc thư mục…"))
+        .position((MARGIN, 318))
+        .size((420, 26))
+        .parent(&window)
+        .build(&mut search_input)
+        .map_err(|err| format!("Không tạo được ô tìm kiếm: {err}"))?;
+
+    let mut errors_only_check = nwg::CheckBox::default();
+    nwg::CheckBox::builder()
+        .text("Chỉ hiện tệp lỗi")
+        .check_state(nwg::CheckBoxState::Unchecked)
+        .position((450, 319))
+        .size((180, 24))
+        .parent(&window)
+        .build(&mut errors_only_check)
+        .map_err(|err| format!("Không tạo được tuỳ chọn lọc lỗi: {err}"))?;
+
+    let mut compare_button = nwg::Button::default();
+    nwg::Button::builder()
+        .text("So sánh với lần trước…")
+        .position((870, 316))
+        .size((200, 30))
+        .parent(&window)
+        .build(&mut compare_button)
+        .map_err(|err| format!("Không tạo được nút so sánh: {err}"))?;
+    compare_button.set_enabled(false);
 
     let mut list = nwg::ListView::default();
     nwg::ListView::builder()
@@ -685,8 +742,13 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         errors_value,
         size_caption,
         size_value,
+        a4_caption,
+        a4_value,
         results_title,
         results_hint,
+        search_input,
+        errors_only_check,
+        compare_button,
         legend,
         list,
         status_label,
@@ -710,6 +772,8 @@ fn insert_columns(list: &nwg::ListView) {
         ("Tệp PDF", 350, nwg::ListViewColumnFlags::LEFT),
         ("Số trang", COL_PAGES, nwg::ListViewColumnFlags::RIGHT),
         ("Dung lượng", COL_SIZE, nwg::ListViewColumnFlags::RIGHT),
+        ("Khổ trang", COL_PAGESIZE, nwg::ListViewColumnFlags::LEFT),
+        ("A4", COL_A4, nwg::ListViewColumnFlags::RIGHT),
         ("Sửa đổi", COL_MODIFIED, nwg::ListViewColumnFlags::LEFT),
         ("Trạng thái", COL_STATUS, nwg::ListViewColumnFlags::LEFT),
     ];
@@ -765,31 +829,43 @@ fn layout(ui: &Ui, width: i32, height: i32) {
     ui.progress.set_size(full_width as u32, 10);
 
     let gap = 14;
-    let column_width = ((full_width - gap * 3) / 4).max(150);
+    let column_width = ((full_width - gap * 4) / 5).max(120);
     let summary_x = [
         MARGIN,
         MARGIN + column_width + gap,
         MARGIN + (column_width + gap) * 2,
         MARGIN + (column_width + gap) * 3,
+        MARGIN + (column_width + gap) * 4,
     ];
     let captions = [
         &ui.pages_caption,
         &ui.files_caption,
         &ui.errors_caption,
         &ui.size_caption,
+        &ui.a4_caption,
     ];
     let values = [
         &ui.pages_value,
         &ui.files_value,
         &ui.errors_value,
         &ui.size_value,
+        &ui.a4_value,
     ];
-    for index in 0..4 {
+    for index in 0..5 {
         captions[index].set_position(summary_x[index], 240);
         captions[index].set_size(column_width as u32, 16);
         values[index].set_position(summary_x[index], 256);
         values[index].set_size(column_width as u32, 30);
     }
+
+    ui.search_input.set_position(MARGIN, 318);
+    ui.search_input
+        .set_size((full_width - 400).max(220) as u32, 26);
+    ui.errors_only_check
+        .set_position(MARGIN + (full_width - 400).max(220) + 10, 319);
+    ui.errors_only_check.set_size(170, 24);
+    ui.compare_button.set_position(width - MARGIN - 200, 316);
+    ui.compare_button.set_size(200, 30);
 
     ui.results_hint.set_position(width - MARGIN - 380, 292);
     ui.results_hint.set_size(380, 20);
@@ -803,16 +879,25 @@ fn layout(ui: &Ui, width: i32, height: i32) {
     }
 
     ui.list.set_size(full_width as u32, list_height as u32);
-    let fixed_columns = COL_STT + COL_FOLDER + COL_PAGES + COL_SIZE + COL_MODIFIED + COL_STATUS;
-    let file_width = (full_width - fixed_columns - 24).max(180);
+    let fixed_columns = COL_STT
+        + COL_FOLDER
+        + COL_PAGES
+        + COL_SIZE
+        + COL_PAGESIZE
+        + COL_A4
+        + COL_MODIFIED
+        + COL_STATUS;
+    let file_width = (full_width - fixed_columns - 24).max(140);
     let scaled = |value: i32| scaled_px(value) as isize;
     ui.list.set_column_width(0, scaled(COL_STT));
     ui.list.set_column_width(1, scaled(COL_FOLDER));
     ui.list.set_column_width(2, scaled(file_width));
     ui.list.set_column_width(3, scaled(COL_PAGES));
     ui.list.set_column_width(4, scaled(COL_SIZE));
-    ui.list.set_column_width(5, scaled(COL_MODIFIED));
-    ui.list.set_column_width(6, scaled(COL_STATUS));
+    ui.list.set_column_width(5, scaled(COL_PAGESIZE));
+    ui.list.set_column_width(6, scaled(COL_A4));
+    ui.list.set_column_width(7, scaled(COL_MODIFIED));
+    ui.list.set_column_width(8, scaled(COL_STATUS));
 
     let bottom_y = height - 65;
     let buttons_x = width - MARGIN - BOTTOM_BUTTONS_WIDTH;
@@ -839,9 +924,18 @@ struct AppState {
     /// File path of each inserted row, used by double-click and the context menu.
     row_paths: Rc<RefCell<Vec<PathBuf>>>,
     last_report: Option<ScanReport>,
+    /// Report of the previous finished scan, used by the compare button.
+    previous_report: Option<ScanReport>,
+    /// Column currently used for sorting (`None` = scan order). Column 0
+    /// resets to the original order.
+    sort_column: Option<usize>,
+    sort_ascending: bool,
+    filter_text: String,
+    errors_only: bool,
     progress_total: usize,
     progress_done: usize,
     live_pages: u64,
+    live_a4: f64,
     live_size: u64,
     live_ok: usize,
     live_err: usize,
@@ -864,9 +958,15 @@ impl AppState {
             row_styles: Rc::new(RefCell::new(Vec::new())),
             row_paths: Rc::new(RefCell::new(Vec::new())),
             last_report: None,
+            previous_report: None,
+            sort_column: None,
+            sort_ascending: true,
+            filter_text: String::new(),
+            errors_only: false,
             progress_total: 0,
             progress_done: 0,
             live_pages: 0,
+            live_a4: 0.0,
             live_size: 0,
             live_ok: 0,
             live_err: 0,
@@ -942,6 +1042,21 @@ fn handle_event(
                 export_report(ui, state, ReportKind::Csv);
             } else if handle == ui.open_button.handle {
                 open_folder(ui, state);
+            } else if handle == ui.compare_button.handle {
+                compare_with_previous(ui, state);
+            } else if handle == ui.errors_only_check.handle {
+                let checked = ui.errors_only_check.check_state() == nwg::CheckBoxState::Checked;
+                state.borrow_mut().errors_only = checked;
+                refresh_list(ui, state);
+            }
+        }
+        Event::OnTextInput if handle == ui.search_input.handle => {
+            state.borrow_mut().filter_text = ui.search_input.text().trim().to_lowercase();
+            refresh_list(ui, state);
+        }
+        Event::OnListViewColumnClick if handle == ui.list.handle => {
+            if let EventData::OnListViewItemIndex { column_index, .. } = &evt_data {
+                sort_by_column(ui, state, *column_index);
             }
         }
         Event::OnWindowClose if handle == ui.window.handle => {
@@ -1085,12 +1200,14 @@ fn select_folder(ui: &Ui, state: &Rc<RefCell<AppState>>, selected: PathBuf) {
     let mut state = state.borrow_mut();
     state.folder = Some(selected);
     state.last_report = None;
-    state.live_pages = 0;
-    state.live_size = 0;
-    state.live_ok = 0;
-    state.live_err = 0;
+    reset_live_counters(&mut state);
     state.progress_total = 0;
     state.progress_done = 0;
+    reset_filter_sort(&mut state);
+    drop(state);
+    ui.search_input.set_text("");
+    ui.errors_only_check
+        .set_check_state(nwg::CheckBoxState::Unchecked);
 }
 
 fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
@@ -1142,13 +1259,13 @@ fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
         state.scan_id += 1;
         state.scanning = true;
         state.cancel = Some(Arc::clone(&cancel));
+        // Keep the last finished scan for the compare button before clearing.
+        state.previous_report = state.last_report.clone();
         state.last_report = None;
         state.progress_total = 0;
         state.progress_done = 0;
-        state.live_pages = 0;
-        state.live_size = 0;
-        state.live_ok = 0;
-        state.live_err = 0;
+        reset_live_counters(&mut state);
+        reset_filter_sort(&mut state);
         state.scan_id
     };
 
@@ -1207,6 +1324,21 @@ fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     }
 }
 
+fn reset_live_counters(state: &mut AppState) {
+    state.live_pages = 0;
+    state.live_a4 = 0.0;
+    state.live_size = 0;
+    state.live_ok = 0;
+    state.live_err = 0;
+}
+
+fn reset_filter_sort(state: &mut AppState) {
+    state.sort_column = None;
+    state.sort_ascending = true;
+    state.filter_text.clear();
+    state.errors_only = false;
+}
+
 fn cancel_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     let cancel = state.borrow().cancel.clone();
     if let Some(cancel) = cancel {
@@ -1222,10 +1354,13 @@ fn set_scanning_ui(ui: &Ui, scanning: bool) {
     ui.choose_button.set_enabled(!scanning);
     ui.recursive_check.set_enabled(!scanning);
     ui.auto_open_check.set_enabled(!scanning);
+    ui.search_input.set_enabled(!scanning);
+    ui.errors_only_check.set_enabled(!scanning);
     ui.scan_button.set_enabled(!scanning);
     ui.cancel_button.set_enabled(scanning);
     ui.html_button.set_enabled(false);
     ui.csv_button.set_enabled(false);
+    ui.compare_button.set_enabled(false);
     ui.open_button.set_enabled(false);
 }
 
@@ -1302,7 +1437,7 @@ fn handle_update(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, update: S
             }
         }
         ScanUpdate::FileScanned { done, total, file } => {
-            let (pages, size, ok, err) = {
+            let (pages, a4_pages, size, ok, err) = {
                 let mut state = state.borrow_mut();
                 if state.scan_id != scan_id {
                     return;
@@ -1311,6 +1446,7 @@ fn handle_update(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, update: S
                 if file.success() {
                     state.live_ok += 1;
                     state.live_pages += file.page_count.unwrap_or(0) as u64;
+                    state.live_a4 += file.a4_pages.unwrap_or(0.0);
                 } else {
                     state.live_err += 1;
                 }
@@ -1320,6 +1456,7 @@ fn handle_update(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, update: S
 
                 (
                     state.live_pages,
+                    state.live_a4,
                     state.live_size,
                     state.live_ok + state.live_err,
                     state.live_err,
@@ -1336,7 +1473,7 @@ fn handle_update(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, update: S
             ));
 
             insert_file_row(ui, state, done, &file);
-            set_summary_values(ui, pages, ok, err, size);
+            set_summary_values(ui, pages, a4_pages, ok, err, size);
         }
     }
 }
@@ -1373,10 +1510,13 @@ fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &
         .unwrap_or_else(|| "—".to_string());
     let size = format_bytes(file.size_bytes);
     let modified = format_system_time_short(file.modified);
-    let status = match &file.error {
+    let mut status = match &file.error {
         Some(error) => format!("Lỗi – {}", truncate(error, 110)),
         None => "OK".to_string(),
     };
+    if file.encrypted {
+        status.push_str(" · 🔒");
+    }
 
     let row = [
         index.to_string(),
@@ -1384,6 +1524,8 @@ fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &
         file.file_name(),
         pages,
         size,
+        file.page_size_label(),
+        file.a4_pages_label(),
         modified,
         status,
     ];
@@ -1397,6 +1539,202 @@ fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &
         state.row_paths.borrow_mut().push(file.path.clone());
     }
     ui.list.insert_items_row(None, &row);
+}
+
+/// Rebuilds the ListView from the finished report, applying the current
+/// search filter, the errors-only checkbox and the active column sort.
+fn refresh_list(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let (files, sort_column, ascending, filter, errors_only) = {
+        let state = state.borrow();
+        let Some(report) = state.last_report.clone() else {
+            return;
+        };
+        (
+            report.files,
+            state.sort_column,
+            state.sort_ascending,
+            state.filter_text.clone(),
+            state.errors_only,
+        )
+    };
+
+    let mut rows: Vec<(usize, &FileReport)> = files
+        .iter()
+        .enumerate()
+        .filter(|(_, file)| row_matches_filter(file, &filter, errors_only))
+        .collect();
+
+    sort_rows(&mut rows, sort_column, ascending);
+
+    ui.list.set_redraw(false);
+    {
+        let state = state.borrow();
+        state.row_styles.borrow_mut().clear();
+        state.row_paths.borrow_mut().clear();
+    }
+    ui.list.clear();
+
+    for (display_index, (_, file)) in rows.iter().enumerate() {
+        insert_file_row(ui, state, display_index + 1, file);
+    }
+
+    ui.list.set_redraw(true);
+    ui.list.invalidate();
+
+    if rows.len() == files.len() {
+        ui.results_hint.set_text(&format!(
+            "{} tệp · {} thư mục · {} trang",
+            format_number(files.len() as u64),
+            format_number(
+                files
+                    .iter()
+                    .map(FileReport::relative_folder)
+                    .collect::<std::collections::HashSet<_>>()
+                    .len() as u64
+            ),
+            format_number(
+                files
+                    .iter()
+                    .map(|file| file.page_count.unwrap_or(0) as u64)
+                    .sum()
+            )
+        ));
+    } else {
+        ui.results_hint.set_text(&format!(
+            "Lọc: {}/{} tệp",
+            format_number(rows.len() as u64),
+            format_number(files.len() as u64)
+        ));
+    }
+}
+
+/// Whether a file row passes the search box and the errors-only checkbox.
+/// The search matches every whitespace-separated word (case-insensitive)
+/// against the file name and the relative path.
+fn row_matches_filter(file: &FileReport, filter: &str, errors_only: bool) -> bool {
+    if errors_only && file.success() {
+        return false;
+    }
+    let filter = filter.to_lowercase();
+    let filter = filter.trim();
+    if filter.is_empty() {
+        return true;
+    }
+    let haystack = format!(
+        "{} {}",
+        file.file_name().to_lowercase(),
+        file.relative_path.to_lowercase()
+    );
+    filter
+        .split_whitespace()
+        .all(|word| haystack.contains(word))
+}
+
+/// Sorts already-filtered rows by column, honouring the direction flag.
+fn sort_rows(rows: &mut [(usize, &FileReport)], column: Option<usize>, ascending: bool) {
+    if let Some(column) = column {
+        rows.sort_by(|(_, a), (_, b)| sort_key(a, column).cmp(&sort_key(b, column)));
+        if !ascending {
+            rows.reverse();
+        }
+    }
+}
+
+// (group, text, number, tiebreaker) so every column sorts deterministically.
+fn sort_key(file: &FileReport, column: usize) -> (i32, String, u64, u64) {
+    match column {
+        1 => (
+            0,
+            format!(
+                "{:04} {}",
+                file.folder_depth(),
+                file.relative_folder().unwrap_or_default().to_lowercase()
+            ),
+            0,
+            0,
+        ),
+        2 => (0, file.file_name().to_lowercase(), 0, 0),
+        3 => (
+            if file.success() { 0 } else { 1 },
+            String::new(),
+            file.page_count.unwrap_or(0) as u64,
+            0,
+        ),
+        4 => (0, String::new(), file.size_bytes, 0),
+        5 => (0, file.page_size_label(), 0, 0),
+        6 => (
+            0,
+            String::new(),
+            file.a4_pages
+                .map(|pages| (pages * 100.0) as u64)
+                .unwrap_or(0),
+            0,
+        ),
+        7 => (
+            0,
+            format_system_time_short(file.modified),
+            file.size_bytes,
+            0,
+        ),
+        8 => (
+            if file.success() { 0 } else { 1 },
+            file.error.clone().unwrap_or_default().to_lowercase(),
+            0,
+            0,
+        ),
+        _ => (0, String::new(), 0, 0),
+    }
+}
+
+fn sort_by_column(ui: &Ui, state: &Rc<RefCell<AppState>>, column: usize) {
+    if column == 0 {
+        state.borrow_mut().sort_column = None;
+    } else {
+        let mut state = state.borrow_mut();
+        if state.sort_column == Some(column) {
+            state.sort_ascending = !state.sort_ascending;
+        } else {
+            state.sort_column = Some(column);
+            state.sort_ascending = true;
+        }
+    }
+    refresh_list(ui, state);
+}
+
+fn compare_with_previous(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let (current, previous) = {
+        let state = state.borrow();
+        (state.last_report.clone(), state.previous_report.clone())
+    };
+
+    let (Some(current), Some(previous)) = (current, previous) else {
+        nwg::modal_info_message(
+            ui.window.handle,
+            "PDF Tool",
+            "Chưa có lần quét trước để so sánh. Hãy quét cùng thư mục này thêm một lần nữa.",
+        );
+        return;
+    };
+
+    let diff = pdf_tool::history::compare_reports(&previous, &current);
+    let summary = pdf_tool::history::format_diff_summary(
+        &diff,
+        &format!(
+            "{} ({} trang)",
+            previous.scanned_at.format("%d/%m/%Y %H:%M"),
+            format_number(previous.total_pages())
+        ),
+        &format!(
+            "{} ({} trang)",
+            current.scanned_at.format("%d/%m/%Y %H:%M"),
+            format_number(current.total_pages())
+        ),
+    );
+    nwg::modal_info_message(
+        ui.window.handle,
+        "PDF Tool – So sánh hai lần quét",
+        &summary,
+    );
 }
 
 fn paint_rule(hwnd: winapi::shared::windef::HWND, rect: (i32, i32, i32, i32)) {
@@ -1566,6 +1904,7 @@ fn install_shortcuts(ui: &Rc<Ui>, state: &Rc<RefCell<AppState>>) -> Vec<nwg::Raw
 }
 
 fn finish_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, report: ScanReport) {
+    let has_previous: bool;
     {
         let mut state = state.borrow_mut();
         if state.scan_id != scan_id || !state.scanning {
@@ -1575,6 +1914,7 @@ fn finish_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, report: Sca
         state.cancel = None;
         state.last_report = Some(report.clone());
         state.progress_done = report.files.len();
+        has_previous = state.previous_report.is_some();
     }
 
     join_worker(state);
@@ -1582,9 +1922,15 @@ fn finish_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, report: Sca
     ui.scan_button.set_enabled(true);
     ui.choose_button.set_enabled(true);
     ui.recursive_check.set_enabled(true);
+    ui.search_input.set_enabled(true);
+    ui.errors_only_check.set_enabled(true);
     ui.html_button.set_enabled(true);
     ui.csv_button.set_enabled(true);
+    ui.compare_button.set_enabled(has_previous);
     ui.open_button.set_enabled(report.folder.is_dir());
+
+    // Persist history (best effort; a failure never blocks the UI).
+    pdf_tool::history::append_entry(&pdf_tool::history::HistoryEntry::from_report(&report));
 
     let total = state.borrow().progress_total.max(report.files.len());
     ui.progress.set_range(0..total.max(1) as u32);
@@ -1597,6 +1943,8 @@ fn finish_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, report: Sca
     });
 
     show_report(ui, &report);
+    // Rebuild rows so an active filter or sort applies to the final result.
+    refresh_list(ui, state);
 
     if report.pdf_count() == 0 {
         ui.progress_label
@@ -1655,6 +2003,10 @@ fn fail_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, error: &str) 
     ui.scan_button.set_enabled(true);
     ui.choose_button.set_enabled(true);
     ui.recursive_check.set_enabled(true);
+    ui.search_input.set_enabled(true);
+    ui.errors_only_check.set_enabled(true);
+    ui.compare_button
+        .set_enabled(state.borrow().previous_report.is_some());
     ui.open_button.set_enabled(
         state
             .borrow()
@@ -1679,30 +2031,33 @@ fn join_worker(state: &Rc<RefCell<AppState>>) {
 /* Summary labels                                                            */
 /* ------------------------------------------------------------------------- */
 
-fn set_summary_values(ui: &Ui, pages: u64, files: usize, errors: usize, size: u64) {
+fn set_summary_values(ui: &Ui, pages: u64, a4_pages: f64, files: usize, errors: usize, size: u64) {
     ui.pages_value.set_text(&format_number(pages));
+    ui.a4_value.set_text(&format!("{a4_pages:.1}"));
     ui.files_value.set_text(&format_number(files as u64));
     ui.errors_value.set_text(&format_number(errors as u64));
     ui.size_value.set_text(&format_bytes(size));
 }
 
 fn clear_summary(ui: &Ui) {
-    set_summary_values(ui, 0, 0, 0, 0);
+    set_summary_values(ui, 0, 0.0, 0, 0, 0);
 }
 
 fn show_report(ui: &Ui, report: &ScanReport) {
     set_summary_values(
         ui,
         report.total_pages(),
+        report.total_a4_pages(),
         report.pdf_count(),
         report.error_count(),
         report.total_size(),
     );
     ui.results_hint.set_text(&format!(
-        "{} tệp · {} thư mục · {} trang",
+        "{} tệp · {} thư mục · {} trang · {} A4",
         format_number(report.pdf_count() as u64),
         format_number(report.folder_count() as u64),
-        format_number(report.total_pages())
+        format_number(report.total_pages()),
+        format!("{:.1}", report.total_a4_pages())
     ));
 }
 
@@ -1931,17 +2286,14 @@ pub fn run(initial_folder: Option<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::SystemTime;
 
     fn file(relative_path: &str, error: Option<&str>) -> FileReport {
-        FileReport {
-            path: PathBuf::from(relative_path),
-            relative_path: relative_path.to_string(),
-            page_count: error.is_none().then_some(1),
-            size_bytes: 10,
-            modified: Some(SystemTime::now()),
-            error: error.map(str::to_string),
-        }
+        FileReport::test_file(
+            relative_path,
+            relative_path,
+            error.is_none().then_some(1),
+            error,
+        )
     }
 
     #[test]
@@ -1973,5 +2325,63 @@ mod tests {
             );
         }
         assert_eq!(error.colors(), (ERROR_BG, ERROR_INK));
+    }
+
+    #[test]
+    fn filter_matches_words_case_insensitively() {
+        let ok = file(r"Tai-lieu\Bao-Cao.PDF", None);
+        let broken = file(r"Tai-lieu\hong.pdf", Some("hỏng"));
+
+        assert!(row_matches_filter(&ok, "", false));
+        assert!(row_matches_filter(&broken, "", false));
+        assert!(!row_matches_filter(&ok, "", true));
+        assert!(row_matches_filter(&broken, "", true));
+
+        assert!(row_matches_filter(&ok, "bao-cao", false));
+        assert!(row_matches_filter(&ok, "BAO CAO", false));
+        assert!(row_matches_filter(&ok, "tai-lieu pdf", false));
+        assert!(!row_matches_filter(&ok, "tai-lieu xlsx", false));
+        assert!(!row_matches_filter(&broken, "bao-cao", false));
+        assert!(row_matches_filter(&broken, "hong pdf", true));
+    }
+
+    #[test]
+    fn sort_rows_orders_by_column_and_direction() {
+        let small = FileReport::test_file_sized("b.pdf", "b.pdf", Some(1), 300, None);
+        let big = FileReport::test_file_sized("a.pdf", "a.pdf", Some(9), 100, None);
+        let broken = FileReport::test_file_sized("c.pdf", "c.pdf", None, 200, Some("hỏng"));
+        let files = vec![small, big, broken];
+
+        let mut rows: Vec<(usize, &FileReport)> = files.iter().enumerate().collect();
+        sort_rows(&mut rows, Some(3), true);
+        let names: Vec<&str> = rows
+            .iter()
+            .map(|(_, file)| file.relative_path.as_str())
+            .collect();
+        // Errors sink to the bottom, then ascending page counts.
+        assert_eq!(names, ["b.pdf", "a.pdf", "c.pdf"]);
+
+        sort_rows(&mut rows, Some(3), false);
+        let names: Vec<&str> = rows
+            .iter()
+            .map(|(_, file)| file.relative_path.as_str())
+            .collect();
+        assert_eq!(names, ["c.pdf", "a.pdf", "b.pdf"]);
+
+        sort_rows(&mut rows, Some(4), true);
+        let names: Vec<&str> = rows
+            .iter()
+            .map(|(_, file)| file.relative_path.as_str())
+            .collect();
+        assert_eq!(names, ["a.pdf", "c.pdf", "b.pdf"]);
+
+        // No column keeps the original order.
+        let mut rows: Vec<(usize, &FileReport)> = files.iter().enumerate().collect();
+        sort_rows(&mut rows, None, true);
+        let names: Vec<&str> = rows
+            .iter()
+            .map(|(_, file)| file.relative_path.as_str())
+            .collect();
+        assert_eq!(names, ["b.pdf", "a.pdf", "c.pdf"]);
     }
 }

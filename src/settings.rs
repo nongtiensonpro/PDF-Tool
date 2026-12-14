@@ -9,10 +9,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const DEFAULT_WINDOW_WIDTH: i32 = 1100;
-pub const DEFAULT_WINDOW_HEIGHT: i32 = 680;
-pub const MIN_WINDOW_WIDTH: i32 = 1000;
-pub const MIN_WINDOW_HEIGHT: i32 = 620;
+pub const DEFAULT_WINDOW_WIDTH: i32 = 1200;
+pub const DEFAULT_WINDOW_HEIGHT: i32 = 700;
+pub const MIN_WINDOW_WIDTH: i32 = 1120;
+pub const MIN_WINDOW_HEIGHT: i32 = 640;
 const MAX_WINDOW_SIDE: i32 = 10_000;
 
 const SETTINGS_VERSION: i32 = 1;

@@ -124,10 +124,11 @@ pub fn html_report(report: &ScanReport) -> String {
     let folder_tree = render_folder_tree(report);
     let folder_sections = render_folder_sections(report);
     let detail_summary = format!(
-        "{} tệp · {} thư mục · {} trang",
+        "{} tệp · {} thư mục · {} trang · {} A4",
         format_number(report.pdf_count() as u64),
         format_number(report.folder_count() as u64),
-        format_number(report.total_pages())
+        format_number(report.total_pages()),
+        format!("{:.1}", report.total_a4_pages())
     );
 
     let mut warnings = String::new();
@@ -145,6 +146,11 @@ pub fn html_report(report: &ScanReport) -> String {
             &format_number(report.total_pages()),
             "accent",
         ),
+        card(
+            "Trang A4 quy đổi",
+            &format!("{:.1}", report.total_a4_pages()),
+            "",
+        ),
         card("Số tệp PDF", &format_number(report.pdf_count() as u64), ""),
         card(
             "Tệp đếm thành công",
@@ -152,6 +158,11 @@ pub fn html_report(report: &ScanReport) -> String {
             "",
         ),
         card("Tệp lỗi", &format_number(report.error_count() as u64), ""),
+        card(
+            "Tệp mã hóa",
+            &format_number(report.encrypted_count() as u64),
+            "",
+        ),
         card("Tổng dung lượng", &format_bytes(report.total_size()), ""),
         card("Trang / tệp", &format!("{:.1}", report.average_pages()), ""),
     ]
@@ -399,6 +410,7 @@ fn render_folder_sections(report: &ScanReport) -> String {
             .iter()
             .map(|file| file.page_count.unwrap_or(0) as u64)
             .sum();
+        let a4_pages: f64 = files.iter().filter_map(|file| file.a4_pages).sum();
         let size: u64 = files.iter().map(|file| file.size_bytes).sum();
 
         let _ = write!(
@@ -410,7 +422,7 @@ fn render_folder_sections(report: &ScanReport) -> String {
                         <h3>{title}</h3>\
                         <div class=\"folder-path\">{path}</div>\
                     </div>\
-                    <div class=\"folder-stats\">{} tệp · {} trang · {}</div>\
+                    <div class=\"folder-stats\">{} tệp · {} trang · {} A4 · {}</div>\
                 </div>\
                 <table>\
                     <thead><tr>\
@@ -418,6 +430,8 @@ fn render_folder_sections(report: &ScanReport) -> String {
                         <th>Tệp PDF</th>\
                         <th class=\"number\">Số trang</th>\
                         <th class=\"number\">Dung lượng</th>\
+                        <th>Khổ trang</th>\
+                        <th class=\"number\">A4</th>\
                         <th>Sửa đổi</th>\
                         <th>Trạng thái</th>\
                     </tr></thead>\
@@ -427,6 +441,7 @@ fn render_folder_sections(report: &ScanReport) -> String {
             palette.ink,
             format_number(files.len() as u64),
             format_number(pages),
+            format!("{a4_pages:.1}"),
             escape_html(&format_bytes(size)),
             level = level,
             title = escape_html(&title),
@@ -447,7 +462,18 @@ fn render_folder_sections(report: &ScanReport) -> String {
             let size = escape_html(&format_bytes(file.size_bytes));
             let modified = escape_html(&format_system_time_short(file.modified));
             let file_name = escape_html(&file.file_name());
-            let full_path = escape_html(&file.path.display().to_string());
+            let mut version_line = file
+                .pdf_version
+                .as_deref()
+                .map(|version| format!(" · PDF {version}"))
+                .unwrap_or_default();
+            if file.encrypted {
+                version_line.push_str(" · 🔒 mã hóa");
+            }
+            if file.rotated_pages > 0 {
+                version_line.push_str(&format!(" · xoay {} trang", file.rotated_pages));
+            }
+            let full_path = escape_html(&format!("{}{}", file.path.display(), version_line));
 
             let (badge, error_text) = match &file.error {
                 Some(error) => (
@@ -459,6 +485,8 @@ fn render_folder_sections(report: &ScanReport) -> String {
                     String::new(),
                 ),
             };
+            let page_size = escape_html(&file.page_size_label());
+            let a4 = escape_html(&file.a4_pages_label());
 
             let _ = write!(
                 out,
@@ -467,6 +495,8 @@ fn render_folder_sections(report: &ScanReport) -> String {
                     <td class=\"file\"><div class=\"filename\">{file_name}</div><div class=\"fullpath\">{full_path}</div></td>\
                     <td class=\"number\">{pages}</td>\
                     <td class=\"number\">{size}</td>\
+                    <td>{page_size}</td>\
+                    <td class=\"number\">{a4}</td>\
                     <td class=\"nowrap\">{modified}</td>\
                     <td>{badge}{error_text}</td>\
                 </tr>",
@@ -529,6 +559,10 @@ pub fn csv_report(report: &ScanReport) -> String {
         "Sửa đổi",
         "Trạng thái",
         "Lỗi",
+        "Phiên bản PDF",
+        "Mã hóa",
+        "Khổ trang",
+        "Trang A4 quy đổi",
     ]));
 
     for (index, file) in report.files.iter().enumerate() {
@@ -564,6 +598,10 @@ pub fn csv_report(report: &ScanReport) -> String {
             modified.as_str(),
             status,
             error.as_str(),
+            file.pdf_version.as_deref().unwrap_or(""),
+            if file.encrypted { "Có" } else { "Không" },
+            file.page_size_label().as_str(),
+            file.a4_pages_label().as_str(),
         ]));
     }
 
@@ -576,6 +614,223 @@ pub fn csv_report(report: &ScanReport) -> String {
     }
 
     out
+}
+
+pub fn write_json_report(report: &ScanReport) -> io::Result<PathBuf> {
+    let content = json_report(report);
+    write_report_file(report, "json", content.as_bytes())
+}
+
+/// Machine-readable report for scripts and automation. Field names are stable
+/// ASCII keys; human-readable Vietnamese labels live in the HTML/CSV reports.
+pub fn json_report(report: &ScanReport) -> String {
+    let mut out = String::with_capacity(8_192);
+    out.push_str("{\n");
+    push_json_field(&mut out, "app", "PDF Tool", true);
+    push_json_field(&mut out, "version", VERSION, true);
+    push_json_field(
+        &mut out,
+        "folder",
+        &report.folder.display().to_string(),
+        true,
+    );
+    push_json_field(&mut out, "folder_name", &report.folder_name, true);
+    push_json_field(
+        &mut out,
+        "scanned_at",
+        &format_datetime(&report.scanned_at),
+        true,
+    );
+    push_json_bool(&mut out, "recursive", report.recursive, true);
+    push_json_bool(&mut out, "cancelled", report.cancelled, true);
+    push_json_number(&mut out, "pdf_count", report.pdf_count() as u64, true);
+    push_json_number(&mut out, "folder_count", report.folder_count() as u64, true);
+    push_json_number(
+        &mut out,
+        "success_count",
+        report.success_count() as u64,
+        true,
+    );
+    push_json_number(&mut out, "error_count", report.error_count() as u64, true);
+    push_json_number(
+        &mut out,
+        "encrypted_count",
+        report.encrypted_count() as u64,
+        true,
+    );
+    push_json_number(&mut out, "total_pages", report.total_pages(), true);
+    push_json_float(&mut out, "total_a4_pages", report.total_a4_pages(), true);
+    push_json_number(&mut out, "total_size_bytes", report.total_size(), true);
+
+    out.push_str("  \"warnings\": [");
+    for (index, warning) in report.warnings.iter().enumerate() {
+        if index > 0 {
+            out.push_str(", ");
+        }
+        push_json_string(&mut out, warning);
+    }
+    out.push_str("],\n");
+
+    out.push_str("  \"files\": [");
+    for (index, file) in report.files.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("\n    {");
+        push_json_field_inline(&mut out, "path", &file.path.display().to_string());
+        push_json_field_inline(&mut out, "relative_path", &file.relative_path);
+        push_json_field_inline(&mut out, "file_name", &file.file_name());
+        push_json_opt_inline(&mut out, "folder", file.relative_folder().as_deref());
+        push_json_number_inline(&mut out, "folder_depth", file.folder_depth() as u64);
+        push_json_opt_number_inline(&mut out, "pages", file.page_count.map(|pages| pages as u64));
+        push_json_opt_float_inline(&mut out, "a4_pages", file.a4_pages);
+        push_json_number_inline(&mut out, "size_bytes", file.size_bytes);
+        push_json_opt_inline(
+            &mut out,
+            "modified",
+            file.modified
+                .map(|time| format_system_time_short(Some(time)))
+                .as_deref(),
+        );
+        push_json_opt_inline(&mut out, "pdf_version", file.pdf_version.as_deref());
+        push_json_bool_inline(&mut out, "encrypted", file.encrypted);
+        push_json_opt_inline(
+            &mut out,
+            "page_size",
+            Some(file.page_size_label())
+                .filter(|label| label != "—")
+                .as_deref(),
+        );
+        push_json_number_inline(&mut out, "rotated_pages", file.rotated_pages as u64);
+        push_json_bool_inline(&mut out, "mixed_sizes", file.mixed_sizes);
+        push_json_bool_inline(&mut out, "ok", file.success());
+        push_json_opt_inline(&mut out, "error", file.error.as_deref());
+        // Inline helpers always append ", "; drop the trailing one so the
+        // object stays valid JSON.
+        out.truncate(out.len().saturating_sub(2));
+        out.push_str("}");
+    }
+    out.push_str("\n  ]\n}\n");
+    out
+}
+
+fn push_json_string(out: &mut String, value: &str) {
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            ch if (ch as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", ch as u32);
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+}
+
+fn push_json_field(out: &mut String, key: &str, value: &str, comma: bool) {
+    out.push_str("  \"");
+    out.push_str(key);
+    out.push_str("\": ");
+    push_json_string(out, value);
+    if comma {
+        out.push(',');
+    }
+    out.push('\n');
+}
+
+fn push_json_number(out: &mut String, key: &str, value: u64, comma: bool) {
+    out.push_str("  \"");
+    out.push_str(key);
+    out.push_str("\": ");
+    let _ = write!(out, "{value}");
+    if comma {
+        out.push(',');
+    }
+    out.push('\n');
+}
+
+fn push_json_float(out: &mut String, key: &str, value: f64, comma: bool) {
+    out.push_str("  \"");
+    out.push_str(key);
+    out.push_str("\": ");
+    let _ = write!(out, "{value:.2}");
+    if comma {
+        out.push(',');
+    }
+    out.push('\n');
+}
+
+fn push_json_bool(out: &mut String, key: &str, value: bool, comma: bool) {
+    out.push_str("  \"");
+    out.push_str(key);
+    out.push_str("\": ");
+    out.push_str(if value { "true" } else { "false" });
+    if comma {
+        out.push(',');
+    }
+    out.push('\n');
+}
+
+fn push_json_field_inline(out: &mut String, key: &str, value: &str) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\": ");
+    push_json_string(out, value);
+    out.push_str(", ");
+}
+
+fn push_json_opt_inline(out: &mut String, key: &str, value: Option<&str>) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\": ");
+    match value {
+        Some(value) => push_json_string(out, value),
+        None => out.push_str("null"),
+    }
+    out.push_str(", ");
+}
+
+fn push_json_number_inline(out: &mut String, key: &str, value: u64) {
+    let _ = write!(out, "\"{key}\": {value}, ");
+}
+
+fn push_json_opt_number_inline(out: &mut String, key: &str, value: Option<u64>) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\": ");
+    match value {
+        Some(value) => {
+            let _ = write!(out, "{value}");
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(", ");
+}
+
+fn push_json_opt_float_inline(out: &mut String, key: &str, value: Option<f64>) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\": ");
+    match value {
+        Some(value) => {
+            let _ = write!(out, "{value:.2}");
+        }
+        None => out.push_str("null"),
+    }
+    out.push_str(", ");
+}
+
+fn push_json_bool_inline(out: &mut String, key: &str, value: bool) {
+    out.push('"');
+    out.push_str(key);
+    out.push_str("\": ");
+    out.push_str(if value { "true" } else { "false" });
+    out.push_str(", ");
 }
 
 fn card(label: &str, value: &str, extra_class: &str) -> String {
@@ -886,22 +1141,20 @@ mod tests {
             scanned_at: Local::now(),
             recursive: true,
             files: vec![
-                FileReport {
-                    path: PathBuf::from(r"C:\Tài liệu\Báo cáo <2026>\hop-dong.pdf"),
-                    relative_path: "hop-dong.pdf".to_string(),
-                    page_count: Some(12),
-                    size_bytes: 2048,
-                    modified: Some(SystemTime::now()),
-                    error: None,
-                },
-                FileReport {
-                    path: PathBuf::from(r"C:\Tài liệu\Báo cáo <2026>\sub\loi.pdf"),
-                    relative_path: r"sub\loi.pdf".to_string(),
-                    page_count: None,
-                    size_bytes: 512,
-                    modified: None,
-                    error: Some("Tệp bị hỏng & không đọc được".to_string()),
-                },
+                FileReport::test_file_sized(
+                    r"C:\Tài liệu\Báo cáo <2026>\hop-dong.pdf",
+                    "hop-dong.pdf",
+                    Some(12),
+                    2048,
+                    None,
+                ),
+                FileReport::test_file_sized(
+                    r"C:\Tài liệu\Báo cáo <2026>\sub\loi.pdf",
+                    r"sub\loi.pdf",
+                    None,
+                    512,
+                    Some("Tệp bị hỏng & không đọc được"),
+                ),
             ],
             warnings: vec!["Không đọc được thư mục con".to_string()],
             cancelled: false,
@@ -923,20 +1176,22 @@ mod tests {
         assert!(html.contains("Không đọc được thư mục con"));
         assert!(html.contains("Cấu trúc thư mục"));
         assert!(html.contains("THƯ MỤC CON · CẤP 1"));
+        assert!(html.contains("Trang A4 quy đổi"));
+        assert!(html.contains(">12.0<"));
+        assert!(html.contains("Khổ trang"));
         assert!(!html.contains("<2026>"));
     }
 
     #[test]
     fn html_groups_files_by_folder_level_and_escapes_tree_names() {
         let mut report = sample_report();
-        report.files.push(FileReport {
-            path: PathBuf::from(r"C:\Tài liệu\Báo cáo <2026>\sub\sâu\ba.pdf"),
-            relative_path: r"sub\sâu\ba.pdf".to_string(),
-            page_count: Some(3),
-            size_bytes: 1024,
-            modified: None,
-            error: None,
-        });
+        report.files.push(FileReport::test_file_sized(
+            r"C:\Tài liệu\Báo cáo <2026>\sub\sâu\ba.pdf",
+            r"sub\sâu\ba.pdf",
+            Some(3),
+            1024,
+            None,
+        ));
 
         let html = html_report(&report);
 
@@ -961,11 +1216,69 @@ mod tests {
         assert!(csv.contains("\"Tổng số trang\",\"12\""));
         assert!(csv.contains("\"Cấp thư mục\",\"Loại thư mục\",\"Thư mục chứa tệp\""));
         assert!(csv.contains("\"Đường dẫn tương đối\""));
+        assert!(csv.contains("\"Phiên bản PDF\",\"Mã hóa\",\"Khổ trang\",\"Trang A4 quy đổi\""));
         assert!(csv.contains("\"0\",\"Gốc\",\"(thư mục gốc)\",\"hop-dong.pdf\""));
         assert!(csv.contains("\"1\",\"Con\",\"sub\",\"loi.pdf\""));
         assert!(csv.contains("\"sub\\loi.pdf\""));
         assert!(csv.contains("\"Tệp bị hỏng & không đọc được\""));
         assert!(csv.contains("\"CẢNH BÁO TRONG QUÁ TRÌNH QUÉT\""));
+    }
+
+    #[test]
+    fn json_report_has_stable_keys_and_metadata() {
+        let report = sample_report();
+        let json = json_report(&report);
+
+        assert!(json.contains("\"app\": \"PDF Tool\""));
+        assert!(json.contains("\"folder_name\": \"Báo cáo <2026>\""));
+        assert!(json.contains("\"pdf_count\": 2"));
+        assert!(json.contains("\"total_pages\": 12"));
+        assert!(json.contains("\"total_a4_pages\": 12.00"));
+        assert!(json.contains("\"relative_path\": \"hop-dong.pdf\""));
+        assert!(json.contains("\"pages\": 12"));
+        assert!(json.contains("\"pdf_version\": \"1.4\""));
+        assert!(json.contains("\"page_size\": \"A4\""));
+        assert!(json.contains("\"pages\": null"));
+        assert!(json.contains("\"error\": \"Tệp bị hỏng & không đọc được\""));
+        assert!(json.starts_with('{'));
+        assert!(json.trim_end().ends_with('}'));
+        assert!(!json.contains(",}"));
+        assert!(!json.contains(", ]"));
+    }
+
+    #[test]
+    fn json_report_parses_with_strict_decoders() {
+        // PowerShell 5.1 ConvertFrom-Json rejects trailing commas and
+        // single quotes; this guards the automation contract.
+        let report = sample_report();
+        let json = json_report(&report);
+        assert!(!json.contains('\''));
+        assert!(!json.contains(",}"));
+        assert!(!json.contains(",]"));
+
+        let mut depth = 0i32;
+        let mut in_string = false;
+        let mut escaped = false;
+        for ch in json.chars() {
+            if in_string {
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == '"' {
+                    in_string = false;
+                }
+                continue;
+            }
+            match ch {
+                '"' => in_string = true,
+                '{' | '[' => depth += 1,
+                '}' | ']' => depth -= 1,
+                _ => {}
+            }
+        }
+        assert_eq!(depth, 0);
+        assert!(!in_string);
     }
 
     #[test]

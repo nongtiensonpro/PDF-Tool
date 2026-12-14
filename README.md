@@ -5,12 +5,17 @@
 - Chọn một thư mục chứa PDF (hoặc kéo-thả thư mục vào cửa sổ).
 - Đếm số trang của từng tệp PDF (có thể quét cả thư mục con), quét song song tối
   đa 4 luồng và tự bỏ qua tệp quá 30 giây để không bao giờ treo ứng dụng.
+- Đọc metadata cục bộ của từng PDF: phiên bản, mã hoá, khổ trang (A4/Letter/…),
+  số trang bị xoay và số **trang A4 quy đổi** để ước tính chi phí in.
 - Xem chi tiết từng tệp, tổng số trang, số tệp, tệp lỗi và tổng dung lượng.
+- Tìm kiếm, lọc chỉ tệp lỗi và sắp xếp mọi cột ngay trong bảng kết quả.
+- So sánh hai lần quét liên tiếp để thấy tệp thêm/mất/đổi số trang.
 - Phân cấp rõ thư mục gốc và các thư mục con bằng nhãn **GỐC / CẤP 1 / CẤP 2…**,
   màu riêng cho từng cấp và màu riêng cho tệp lỗi.
-- Xuất báo cáo HTML (dễ in) hoặc CSV ngay trong thư mục đã quét. Báo cáo hiển thị
-  nổi bật tên thư mục, đường dẫn đầy đủ và cây cấu trúc thư mục.
+- Xuất báo cáo HTML (dễ in), CSV hoặc JSON ngay trong thư mục đã quét. Báo cáo
+  hiển thị nổi bật tên thư mục, đường dẫn đầy đủ và cây cấu trúc thư mục.
 - Ghi nhớ thư mục gần nhất, kích thước cửa sổ và các tuỳ chọn giữa các lần mở.
+- Chế độ dòng lệnh (`--scan`) để chạy tự động theo lịch hoặc từ script.
 
 ## Yêu cầu
 
@@ -41,6 +46,29 @@ target\release\pdf-tool.exe "D:\Tài liệu"
 
 Ứng dụng sẽ chọn sẵn thư mục đó; chỉ cần nhấn **Bắt đầu đếm**.
 
+## Chế độ dòng lệnh (không mở cửa sổ)
+
+```powershell
+# Quét và xuất HTML (mặc định) vào chính thư mục đã quét
+target\release\pdf-tool.exe --scan "D:\Tài liệu"
+
+# Xuất thêm CSV và JSON cho script/tác vụ tự động
+target\release\pdf-tool.exe --scan "D:\Tài liệu" --html --csv --json
+
+# Chỉ quét thư mục gốc, ghi báo cáo ra nơi khác, không in tiến trình
+target\release\pdf-tool.exe --scan "D:\Tài liệu" --no-recursive --json --out-dir "D:\Bao-cao" --quiet
+
+# Xem trợ giúp
+target\release\pdf-tool.exe --help
+```
+
+Mã thoát: `0` = thành công, `1` = lỗi tham số/thư mục/ghi báo cáo,
+`2` = quét xong nhưng không có tệp PDF nào đếm được.
+
+Báo cáo JSON (`bao-cao-pdf-tool_*_<thời gian>.json`) dùng khoá ASCII ổn định
+(`pdf_count`, `total_pages`, `files[].pages`, …) để PowerShell/Python đọc trực
+tiếp. Mọi hoạt động đều offline, không gọi mạng.
+
 ## Cách dùng
 
 1. Nhấn **Chọn thư mục…** và chọn thư mục cần quét. Hộp thoại mở tại thư mục
@@ -66,8 +94,18 @@ target\release\pdf-tool.exe "D:\Tài liệu"
    cáo HTML sẽ mở trong trình duyệt mặc định sau khi xuất.
 5. Nhấn **Mở thư mục** để mở thư mục đã quét trong File Explorer.
 6. Trong bảng kết quả:
+   - Ô **tìm kiếm** lọc theo tên tệp/thư mục (gõ nhiều từ cách nhau bằng dấu
+     cách để kết hợp).
+   - Ô **Chỉ hiện tệp lỗi** chỉ giữ lại các hàng lỗi.
+   - **Nháy vào tiêu đề cột** để sắp xếp tăng/giảm dần (nháy lại để đảo chiều,
+     nháy vào STT để về thứ tự quét gốc).
+   - Hai cột mới **Khổ trang** (A4, A4 ngang, Letter, … hoặc `W×H`, `Hỗn hợp`)
+     và **A4** (số trang A4 quy đổi theo diện tích).
    - **Nháy đúp** một hàng để mở tệp PDF bằng ứng dụng mặc định.
    - **Nháy chuột phải** để mở tệp, mở thư mục chứa tệp hoặc sao chép đường dẫn.
+7. Nhấn **So sánh với lần trước…** sau lần quét thứ hai trở đi để xem tệp nào
+   được thêm/mất/đổi số trang so với lần quét trước cùng thư mục. Lịch sử các
+   lần quét được lưu tại `%APPDATA%\PDF Tool\history.jsonl` (tối đa 200 dòng).
 
 ## Thiết lập được lưu
 
@@ -100,20 +138,25 @@ tự tên. Cột **Thư mục** thụt lề dần theo cấp để dễ nhìn ra
 
 - Tên thư mục và đường dẫn đầy đủ (phần đầu báo cáo HTML).
 - Thời điểm quét, phạm vi quét (có/không đệ quy), trạng thái hoàn tất/hủy.
-- Tổng số trang, số tệp PDF, số tệp đếm thành công, số tệp lỗi, tổng dung lượng,
-  số trang trung bình.
+- Tổng số trang, **trang A4 quy đổi** (tổng diện tích các trang / diện tích A4),
+  số tệp PDF, số tệp đếm thành công, số tệp lỗi, **số tệp mã hoá**, tổng dung
+  lượng, số trang trung bình.
 - Cây cấu trúc thư mục với nhãn cấp, số tệp và số trang của từng nhánh.
 - Các nhóm chi tiết theo thư mục: nhãn **THƯ MỤC GỐC** hoặc
-  **THƯ MỤC CON · CẤP n**, màu riêng cho từng cấp, kèm số tệp/trang/dung lượng
-  của nhóm.
-- Bảng từng tệp: tên tệp, đường dẫn đầy đủ, số trang, dung lượng, thời điểm sửa
-  đổi, trạng thái và thông báo lỗi.
+  **THƯ MỤC CON · CẤP n**, màu riêng cho từng cấp, kèm số tệp/trang/**trang A4**/dung
+  lượng của nhóm.
+- Bảng từng tệp: tên tệp, đường dẫn đầy đủ (kèm phiên bản PDF, cờ mã hoá 🔒 và
+  số trang bị xoay), số trang, dung lượng, **khổ trang**, **trang A4 quy đổi**,
+  thời điểm sửa đổi, trạng thái và thông báo lỗi.
 - Các cảnh báo khi không đọc được thư mục con.
 
 Báo cáo CSV có thêm các cột **Cấp thư mục**, **Loại thư mục** (Gốc/Con),
-**Thư mục chứa tệp** và **Tên tệp** để lọc hoặc tổng hợp theo cấp.
+**Thư mục chứa tệp**, **Tên tệp**, **Phiên bản PDF**, **Mã hóa**, **Khổ trang** và
+**Trang A4 quy đổi**. Báo cáo JSON (`--json`) dùng khoá ASCII ổn định để script
+đọc trực tiếp (xem `pdf-tool.exe --help`).
 
-PDF được đọc cục bộ bằng thư viện Rust `pdf`; ứng dụng không tải tệp lên mạng.
+PDF được đọc cục bộ bằng thư viện Rust `pdf`; ứng dụng không tải tệp lên mạng
+và không dùng OCR.
 
 ## Giới hạn
 
@@ -133,12 +176,16 @@ cargo test
 ```
 
 - Unit test trong `src/` kiểm tra quét đệ quy, quét song song, timeout/hủy, xử lý
-  PDF hỏng, phân cấp thư mục, nội dung cây/nhóm trong HTML, CSV, tên tệp báo cáo
-  duy nhất, thư mục dự phòng, đọc/ghi thiết lập và màu/nhãn trong giao diện.
+  PDF hỏng, phân cấp thư mục, **metadata khổ trang/A4/mã hoá**, nội dung cây/nhóm
+  trong HTML, CSV, **báo cáo JSON**, **lịch sử và so sánh hai lần quét**, tên tệp
+  báo cáo duy nhất, thư mục dự phòng, đọc/ghi thiết lập, **lọc/tìm kiếm/sắp xếp**
+  và màu/nhãn trong giao diện.
+- `src/cli.rs` có test riêng cho phân tích tham số và chạy quét headless.
 - `tests/scan_report_flow.rs` kiểm tra luồng tích hợp quét → xuất báo cáo qua API
   công khai của thư viện.
-- `scripts/e2e.ps1` (Windows PowerShell) chạy thử giao diện thật: quét, F5, xuất
-  báo cáo, lưu/khôi phục thiết lập, kéo-thả, menu chuột phải và nháy đúp:
+- `scripts/e2e.ps1` (Windows PowerShell) chạy thử giao diện thật: quét, F5, tìm
+  kiếm/lọc lỗi/sắp xếp cột, so sánh hai lần quét, xuất báo cáo, CLI `--json`,
+  lưu/khôi phục thiết lập, kéo-thả, menu chuột phải và nháy đúp:
 
   ```powershell
   cargo build

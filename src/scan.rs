@@ -20,6 +20,20 @@ pub const PER_FILE_TIMEOUT: Duration = Duration::from_secs(30);
 /// machines with many cores instead of starting one thread per core.
 const MAX_WORKERS: usize = 4;
 
+/// Area of an A4 sheet in PDF points (595.2756 × 841.8898 pt).
+/// Used to convert arbitrary page sizes into "A4-equivalent" pages for
+/// print-cost estimates.
+pub const A4_AREA_PT2: f64 = 595.2756 * 841.8898;
+
+/// Well-known page sizes in points: (short name, width, height).
+const KNOWN_PAGE_SIZES: [(&str, f32, f32); 5] = [
+    ("A5", 419.53, 595.28),
+    ("A4", 595.28, 841.89),
+    ("A3", 841.89, 1190.55),
+    ("Letter", 612.0, 792.0),
+    ("Legal", 612.0, 1008.0),
+];
+
 #[derive(Clone, Debug)]
 pub struct FileReport {
     pub path: PathBuf,
@@ -28,11 +42,62 @@ pub struct FileReport {
     pub size_bytes: u64,
     pub modified: Option<SystemTime>,
     pub error: Option<String>,
+    /// PDF version from the file header (e.g. `"1.4"`). `None` when the file
+    /// could not be parsed at all.
+    pub pdf_version: Option<String>,
+    /// `true` when the file carries an `/Encrypt` dictionary, even if it
+    /// opens with the empty password.
+    pub encrypted: bool,
+    /// MediaBox of the first page in points. `None` when pages are unreadable.
+    pub page_width_pt: Option<f32>,
+    pub page_height_pt: Option<f32>,
+    /// `true` when not all pages share the first page's size.
+    pub mixed_sizes: bool,
+    /// Number of pages with a non-zero `/Rotate` entry.
+    pub rotated_pages: u32,
+    /// Sum over all pages of `page_area / A4_area`. `None` when page sizes
+    /// could not be determined.
+    pub a4_pages: Option<f64>,
 }
 
 impl FileReport {
     pub fn success(&self) -> bool {
         self.error.is_none() && self.page_count.is_some()
+    }
+
+    /// Test helper constructing a synthetic A4 file report.
+    pub fn test_file(
+        path: &str,
+        relative_path: &str,
+        page_count: Option<u32>,
+        error: Option<&str>,
+    ) -> Self {
+        Self::test_file_sized(path, relative_path, page_count, 2048, error)
+    }
+
+    /// Test helper with an explicit file size.
+    pub fn test_file_sized(
+        path: &str,
+        relative_path: &str,
+        page_count: Option<u32>,
+        size_bytes: u64,
+        error: Option<&str>,
+    ) -> Self {
+        Self {
+            path: PathBuf::from(path),
+            relative_path: relative_path.to_string(),
+            page_count,
+            size_bytes,
+            modified: None,
+            error: error.map(str::to_string),
+            pdf_version: Some("1.4".to_string()),
+            encrypted: false,
+            page_width_pt: page_count.map(|_| 595.28),
+            page_height_pt: page_count.map(|_| 841.89),
+            mixed_sizes: false,
+            rotated_pages: 0,
+            a4_pages: page_count.map(|pages| pages as f64),
+        }
     }
 
     /// Folder containing this file, relative to the scanned root and using
@@ -72,6 +137,42 @@ impl FileReport {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| self.relative_path.clone())
+    }
+
+    /// Short human-readable page size: `A4`, `A4 ngang`, `Letter`, `595×842`,
+    /// `Hỗn hợp` or `—` when unknown.
+    pub fn page_size_label(&self) -> String {
+        let (Some(mut width), Some(mut height)) = (self.page_width_pt, self.page_height_pt) else {
+            return "—".to_string();
+        };
+
+        if self.mixed_sizes {
+            return "Hỗn hợp".to_string();
+        }
+
+        let landscape = width > height;
+        if landscape {
+            std::mem::swap(&mut width, &mut height);
+        }
+
+        for (name, known_w, known_h) in KNOWN_PAGE_SIZES {
+            if (width - known_w).abs() <= 2.0 && (height - known_h).abs() <= 2.0 {
+                return if landscape {
+                    format!("{name} ngang")
+                } else {
+                    name.to_string()
+                };
+            }
+        }
+
+        format!("{}×{}", width.round() as i32, height.round() as i32)
+    }
+
+    /// A4-equivalent pages formatted with one decimal, or `—` when unknown.
+    pub fn a4_pages_label(&self) -> String {
+        self.a4_pages
+            .map(|pages| format!("{pages:.1}"))
+            .unwrap_or_else(|| "—".to_string())
     }
 }
 
@@ -117,6 +218,15 @@ impl ScanReport {
 
     pub fn total_size(&self) -> u64 {
         self.files.iter().map(|file| file.size_bytes).sum()
+    }
+
+    /// Total A4-equivalent pages across files whose page sizes are known.
+    pub fn total_a4_pages(&self) -> f64 {
+        self.files.iter().filter_map(|file| file.a4_pages).sum()
+    }
+
+    pub fn encrypted_count(&self) -> usize {
+        self.files.iter().filter(|file| file.encrypted).count()
     }
 
     pub fn average_pages(&self) -> f64 {
@@ -439,17 +549,18 @@ fn scan_one_file(
         .and_then(|metadata| metadata.modified().ok());
 
     let count_path = path.to_path_buf();
-    let outcome = run_with_timeout(timeout, cancel, move || count_pdf_pages(&count_path));
+    let outcome = run_with_timeout(timeout, cancel, move || read_pdf_info(&count_path));
 
-    let (page_count, error) = match outcome {
-        WaitOutcome::Done(Ok(pages)) => (Some(pages), None),
-        WaitOutcome::Done(Err(err)) => (None, Some(truncate(&err, 400))),
+    let empty_info = PdfInfo::default();
+    let (info, error) = match outcome {
+        WaitOutcome::Done(Ok(info)) => (info, None),
+        WaitOutcome::Done(Err(err)) => (empty_info, Some(truncate(&err, 400))),
         WaitOutcome::Panicked => (
-            None,
+            PdfInfo::default(),
             Some("Bộ đọc PDF gặp lỗi không mong muốn khi xử lý tệp này.".to_string()),
         ),
         WaitOutcome::TimedOut => (
-            None,
+            PdfInfo::default(),
             Some(format!(
                 "Quá thời gian đọc PDF ({} giây). Tệp có thể quá lớn hoặc bị hỏng.",
                 timeout.as_secs()
@@ -457,7 +568,7 @@ fn scan_one_file(
         ),
         WaitOutcome::Cancelled => return None,
         WaitOutcome::Unavailable => (
-            None,
+            PdfInfo::default(),
             Some("Không tạo được luồng đọc PDF cho tệp này.".to_string()),
         ),
     };
@@ -471,24 +582,189 @@ fn scan_one_file(
     Some(FileReport {
         path: path.to_path_buf(),
         relative_path,
-        page_count,
+        page_count: info.page_count,
         size_bytes,
         modified,
         error,
+        pdf_version: info.pdf_version,
+        encrypted: info.encrypted,
+        page_width_pt: info.page_width_pt,
+        page_height_pt: info.page_height_pt,
+        mixed_sizes: info.mixed_sizes,
+        rotated_pages: info.rotated_pages,
+        a4_pages: info.a4_pages,
     })
 }
 
-fn count_pdf_pages(path: &Path) -> Result<u32, String> {
-    let document = FileOptions::uncached()
-        .open(path)
-        .map_err(|err| format!("Không đọc được PDF: {err}"))?;
+/// Metadata collected while opening a PDF: page count plus the details used
+/// for the size and print-cost columns.
+#[derive(Default)]
+struct PdfInfo {
+    page_count: Option<u32>,
+    pdf_version: Option<String>,
+    encrypted: bool,
+    page_width_pt: Option<f32>,
+    page_height_pt: Option<f32>,
+    mixed_sizes: bool,
+    rotated_pages: u32,
+    a4_pages: Option<f64>,
+}
 
-    let pages = document.num_pages();
-    if pages == 0 {
-        Err("Không tìm thấy trang nào trong tệp PDF.".to_string())
-    } else {
-        Ok(pages)
+fn read_pdf_info(path: &Path) -> Result<PdfInfo, String> {
+    let open_result = FileOptions::uncached().open(path);
+    let document = match open_result {
+        Ok(document) => document,
+        Err(err) => {
+            let message = err.to_string();
+            if message.to_lowercase().contains("password") {
+                let version = header_version(path);
+                return Err(format!(
+                    "Tệp PDF được mã hóa, cần mật khẩu để đọc (PDF {}).",
+                    version.as_deref().unwrap_or("không rõ phiên bản")
+                ));
+            }
+            return Err(format!("Không đọc được PDF: {message}"));
+        }
+    };
+
+    let encrypted = has_encrypt_dictionary(path);
+    let pdf_version = document
+        .version()
+        .ok()
+        .map(|version| normalize_version(&version))
+        .or_else(|| header_version(path));
+
+    let page_count = document.num_pages();
+    if page_count == 0 {
+        return Err("Không tìm thấy trang nào trong tệp PDF.".to_string());
     }
+
+    let mut info = PdfInfo {
+        page_count: Some(page_count),
+        pdf_version,
+        encrypted,
+        ..PdfInfo::default()
+    };
+
+    let mut first_size: Option<(f32, f32)> = None;
+    let mut area_sum = 0.0;
+    let mut measured = 0u32;
+
+    for index in 0..page_count {
+        let page = match document.get_page(index) {
+            Ok(page) => page,
+            Err(_) => {
+                info.mixed_sizes = measured > 0;
+                break;
+            }
+        };
+
+        let size = page.media_box().ok().map(|rect| {
+            let mut width = (rect.right - rect.left).abs();
+            let mut height = (rect.top - rect.bottom).abs();
+            if page.rotate.rem_euclid(180) != 0 {
+                std::mem::swap(&mut width, &mut height);
+            }
+            (width, height)
+        });
+
+        if page.rotate != 0 {
+            info.rotated_pages += 1;
+        }
+
+        match (first_size, size) {
+            (None, Some(size)) => {
+                first_size = Some(size);
+                info.page_width_pt = Some(size.0);
+                info.page_height_pt = Some(size.1);
+                area_sum += size.0 as f64 * size.1 as f64;
+                measured += 1;
+            }
+            (Some(first), Some(size)) => {
+                if (size.0 - first.0).abs() > 1.0 || (size.1 - first.1).abs() > 1.0 {
+                    info.mixed_sizes = true;
+                }
+                area_sum += size.0 as f64 * size.1 as f64;
+                measured += 1;
+            }
+            (_, None) => {
+                info.mixed_sizes = measured > 0;
+            }
+        }
+    }
+
+    if measured > 0 {
+        info.a4_pages = Some(area_sum / A4_AREA_PT2);
+    }
+
+    Ok(info)
+}
+
+/// Normalizes the version reported by the `pdf` crate (`"PDF-1.4"`) to the
+/// plain number (`"1.4"`).
+fn normalize_version(version: &str) -> String {
+    version
+        .trim()
+        .strip_prefix("%PDF-")
+        .or_else(|| version.trim().strip_prefix("PDF-"))
+        .unwrap_or(version.trim())
+        .to_string()
+}
+/// PDF version from the `%PDF-x.y` file header. Used as a fallback when the
+/// document cannot be opened (e.g. encrypted files).
+fn header_version(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let head = bytes.get(..16.min(bytes.len()))?;
+    let text = std::str::from_utf8(head).ok()?;
+    let version = text.strip_prefix("%PDF-")?.split_whitespace().next()?;
+    let version = version.trim().trim_matches('0').trim_end_matches('.');
+    if version.is_empty() || version.len() > 8 || !version.contains('.') {
+        return None;
+    }
+    Some(version.to_string())
+}
+
+/// Best-effort detection of an `/Encrypt` dictionary by scanning the raw
+/// bytes. The `pdf` crate does not expose the trailer, so this keeps the
+/// "encrypted" flag accurate even for files that open with an empty password.
+fn has_encrypt_dictionary(path: &Path) -> bool {
+    const TOKEN: &[u8] = b"/Encrypt";
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(_) => return false,
+    };
+    bytes_contain_encrypt(&bytes, TOKEN)
+}
+
+fn bytes_contain_encrypt(bytes: &[u8], token: &[u8]) -> bool {
+    if bytes.len() > 32 << 20 {
+        // Large files: check the header and the tail where the trailer lives.
+        return bytes
+            .get(..65536)
+            .is_some_and(|head| contains_token(head, token))
+            || bytes
+                .get(bytes.len() - 65536..)
+                .is_some_and(|tail| contains_token(tail, token));
+    }
+    contains_token(bytes, token)
+}
+
+fn contains_token(haystack: &[u8], token: &[u8]) -> bool {
+    if token.is_empty() || haystack.len() < token.len() {
+        return false;
+    }
+    haystack.windows(token.len()).any(|window| {
+        if window != token {
+            return false;
+        }
+        // `/EncryptXYZ` is a different name, not the encryption dictionary.
+        let after = window.as_ptr() as usize - haystack.as_ptr() as usize + token.len();
+        !haystack.get(after).is_some_and(|byte| is_name_char(*byte))
+    })
+}
+
+fn is_name_char(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
 }
 
 #[cfg(test)]
@@ -526,6 +802,12 @@ mod tests {
     }
 
     fn write_pdf(path: &Path, pages: u32) {
+        write_pdf_sized(path, pages, 595.0, 842.0, 0);
+    }
+
+    /// Writes a synthetic PDF where every page shares one MediaBox and an
+    /// optional `/Rotate` entry.
+    fn write_pdf_sized(path: &Path, pages: u32, width: f32, height: f32, rotate: i32) {
         let pages = pages.max(1);
         let kids = (0..pages)
             .map(|index| format!("{} 0 R", index + 3))
@@ -535,10 +817,11 @@ mod tests {
             .chain(std::iter::once(format!(
                 "<< /Type /Pages /Kids [{kids}] /Count {pages} >>"
             )))
-            .chain(
-                (0..pages)
-                    .map(|_| "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] >>".to_string()),
-            )
+            .chain((0..pages).map(|_| {
+                format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Rotate {rotate} >>"
+                )
+            }))
             .collect::<Vec<_>>();
 
         let mut output = String::with_capacity(1024 * (pages as usize + 2));
@@ -682,7 +965,103 @@ mod tests {
     }
 
     #[test]
-    fn broken_pdf_is_reported_without_stopping_the_scan() {
+    fn scan_collects_pdf_metadata_and_a4_equivalents() {
+        let folder = TestFolder::new("metadata");
+        write_pdf(&folder.path().join("a4.pdf"), 2);
+        write_pdf_sized(&folder.path().join("letter.pdf"), 1, 612.0, 792.0, 0);
+        write_pdf_sized(&folder.path().join("ngang.pdf"), 1, 842.0, 595.0, 0);
+        write_pdf_sized(&folder.path().join("xoay.pdf"), 3, 595.0, 842.0, 90);
+
+        let (report, _) = run_scan(folder.path(), false);
+        assert_eq!(report.pdf_count(), 4);
+        assert_eq!(report.error_count(), 0);
+        assert_eq!(report.encrypted_count(), 0);
+
+        let by_name = |name: &str| {
+            report
+                .files
+                .iter()
+                .find(|file| file.file_name() == name)
+                .unwrap()
+        };
+
+        let a4 = by_name("a4.pdf");
+        assert_eq!(a4.pdf_version.as_deref(), Some("1.4"));
+        assert!(!a4.encrypted);
+        assert!(!a4.mixed_sizes);
+        assert_eq!(a4.rotated_pages, 0);
+        assert_eq!(a4.page_size_label(), "A4");
+        let expected_a4 = 2.0 * 595.0 as f64 * 842.0 as f64 / A4_AREA_PT2;
+        assert!((a4.a4_pages.unwrap() - expected_a4).abs() < 0.01);
+
+        let letter = by_name("letter.pdf");
+        assert_eq!(letter.page_size_label(), "Letter");
+        assert!(!letter.mixed_sizes);
+
+        let landscape = by_name("ngang.pdf");
+        assert_eq!(landscape.page_size_label(), "A4 ngang");
+
+        let rotated = by_name("xoay.pdf");
+        assert_eq!(rotated.rotated_pages, 3);
+        assert_eq!(rotated.page_size_label(), "A4 ngang");
+
+        let total = report.total_a4_pages();
+        let expected_total: f64 = report.files.iter().filter_map(|file| file.a4_pages).sum();
+        assert!((total - expected_total).abs() < 1e-9);
+        assert!(total > report.total_pages() as f64 * 0.9);
+    }
+
+    #[test]
+    fn encrypt_dictionary_detection_ignores_similar_names() {
+        assert!(bytes_contain_encrypt(
+            b"<< /Filter /Standard /Encrypt 5 0 R >>",
+            b"/Encrypt"
+        ));
+        assert!(!bytes_contain_encrypt(
+            b"<< /EncryptXYZ 1 0 R >>",
+            b"/Encrypt"
+        ));
+        assert!(!bytes_contain_encrypt(b"no encryption here", b"/Encrypt"));
+    }
+
+    #[test]
+    fn header_version_parses_cleanly_and_rejects_garbage() {
+        let folder = TestFolder::new("version");
+        let path = folder.path().join("v.pdf");
+        fs::write(&path, b"%PDF-1.7\nrest").unwrap();
+        assert_eq!(header_version(&path).as_deref(), Some("1.7"));
+
+        let bad = folder.path().join("bad.pdf");
+        fs::write(&bad, b"not a pdf at all!").unwrap();
+        assert_eq!(header_version(&bad), None);
+    }
+
+    #[test]
+    fn page_size_labels_cover_common_cases() {
+        let mut file = FileReport::test_file("a.pdf", "a.pdf", Some(1), None);
+        assert_eq!(file.page_size_label(), "A4");
+
+        file.page_width_pt = Some(612.0);
+        file.page_height_pt = Some(792.0);
+        assert_eq!(file.page_size_label(), "Letter");
+
+        file.page_width_pt = Some(100.0);
+        file.page_height_pt = Some(200.0);
+        assert_eq!(file.page_size_label(), "100×200");
+
+        file.mixed_sizes = true;
+        assert_eq!(file.page_size_label(), "Hỗn hợp");
+
+        file.page_width_pt = None;
+        assert_eq!(file.page_size_label(), "—");
+
+        let mut no_a4 = FileReport::test_file("b.pdf", "b.pdf", Some(1), None);
+        no_a4.a4_pages = None;
+        assert_eq!(no_a4.a4_pages_label(), "—");
+    }
+
+    #[test]
+    fn broken_pdf_has_no_metadata_but_keeps_error() {
         let folder = TestFolder::new("broken");
         write_pdf(&folder.path().join("tot.pdf"), 4);
         fs::write(folder.path().join("hong.pdf"), b"day khong phai pdf").unwrap();

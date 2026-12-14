@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pdf_tool::report::{csv_report, html_report, write_csv_report, write_html_report};
+use pdf_tool::report::{
+    csv_report, html_report, json_report, write_csv_report, write_html_report, write_json_report,
+};
 use pdf_tool::scan::{scan_folder, ScanUpdate};
 
 struct TempFolder(PathBuf);
@@ -149,9 +151,24 @@ fn scan_and_exports_flow_for_a_nested_folder() {
     assert_eq!(csv, csv_report(&report));
     assert!(csv.contains("\"1\",\"Con\",\"Tài liệu con\",\"con.pdf\""));
     assert!(csv.contains("\"2\",\"Con\",\"Tài liệu con\\Sâu hơn\",\"sau.pdf\""));
+    assert!(csv.contains("\"1.4\",\"Không\",\"A4\""));
+
+    // JSON report for automation.
+    let json_path = write_json_report(&report).unwrap();
+    assert_eq!(json_path.parent(), Some(folder.path()));
+    assert_eq!(json_path.extension().unwrap(), "json");
+    let json = fs::read_to_string(&json_path).unwrap();
+    assert_eq!(json, json_report(&report));
+    assert!(json.contains("\"pdf_count\": 4"));
+    assert!(json.contains("\"total_pages\": 6"));
+    assert!(json.contains("\"relative_path\": \"goc.pdf\""));
+    assert!(json.contains("\"a4_pages\": 2.00"));
 
     // Neither report is mistaken for a PDF on a later scan.
-    assert!(report.files.iter().all(
-        |file| !file.relative_path.ends_with(".html") && !file.relative_path.ends_with(".csv")
-    ));
+    assert!(report
+        .files
+        .iter()
+        .all(|file| !file.relative_path.ends_with(".html")
+            && !file.relative_path.ends_with(".csv")
+            && !file.relative_path.ends_with(".json")));
 }
