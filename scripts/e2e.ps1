@@ -1,16 +1,16 @@
-﻿# End-to-end GUI smoke test for DemPDF (Windows PowerShell 5.1+).
+﻿# End-to-end GUI smoke test for PDF Tool (Windows PowerShell 5.1+).
 #
 # Usage:
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e.ps1
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e.ps1 -Exe target\release\dempdf.exe
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\e2e.ps1 -Exe target\release\pdf-tool.exe
 #
 # The script creates sample PDFs in %TEMP%, drives the real window through
-# Win32 messages, checks the results and restores %APPDATA%\DemPDF\settings.json
+# Win32 messages, checks the results and restores %APPDATA%\PDF Tool\settings.json
 # before exiting. It briefly moves the mouse to test the context menu and the
 # double-click handler, so do not touch the mouse/keyboard while it runs.
 
 param(
-    [string]$Exe = 'target\debug\dempdf.exe'
+    [string]$Exe = 'target\debug\pdf-tool.exe'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -199,7 +199,7 @@ function Wait-Rows {
 
 function Close-Dialog {
     for ($i = 0; $i -lt 60; $i++) {
-        $dialog = [E2E]::FindWindow('#32770', 'DemPDF')
+        $dialog = [E2E]::FindWindow('#32770', 'PDF Tool')
         if ($dialog -ne [IntPtr]::Zero) {
             [void][E2E]::PostMessage($dialog, 0x0111, [IntPtr]1, [IntPtr]::Zero)
             Start-Sleep -Milliseconds 400
@@ -230,15 +230,15 @@ function New-TestTree {
 }
 
 $exePath = (Resolve-Path $Exe).Path
-$appDataSettings = Join-Path $env:APPDATA 'DemPDF\settings.json'
-$backup = Join-Path $env:TEMP 'dempdf-e2e-settings-backup.json'
+$appDataSettings = Join-Path $env:APPDATA 'PDF Tool\settings.json'
+$backup = Join-Path $env:TEMP 'pdf-tool-e2e-settings-backup.json'
 $hadSettings = Test-Path $appDataSettings
 if ($hadSettings) { Copy-Item $appDataSettings $backup -Force }
 if (Test-Path $appDataSettings) { Remove-Item $appDataSettings -Force }
 
-$root = Join-Path $env:TEMP 'dempdf-e2e-main'
-$other = Join-Path $env:TEMP 'dempdf-e2e-drop'
-$menuRoot = Join-Path $env:TEMP 'dempdf-e2e-menu'
+$root = Join-Path $env:TEMP 'pdf-tool-e2e-main'
+$other = Join-Path $env:TEMP 'pdf-tool-e2e-drop'
+$menuRoot = Join-Path $env:TEMP 'pdf-tool-e2e-menu'
 foreach ($dir in @($root, $other, $menuRoot)) { if (Test-Path $dir) { Remove-Item $dir -Recurse -Force } }
 New-TestTree -Root $root -Seed 0
 New-TestTree -Root $menuRoot -Seed 0
@@ -258,7 +258,7 @@ try {
     $processes += $p
     $window = Wait-Window $p
     Start-Sleep -Milliseconds 600
-    if ([E2E]::TextOf($window) -notlike '*dempdf-e2e-main*') { throw 'Window title does not show the scanned folder.' }
+    if ([E2E]::TextOf($window) -notlike '*pdf-tool-e2e-main*') { throw 'Window title does not show the scanned folder.' }
 
     $list = [E2E]::FindList($window)
     $autoOpen = [E2E]::Find($window, 'Button', 'Tự mở báo cáo HTML')
@@ -304,7 +304,7 @@ try {
     $processes += $p2
     $window2 = Wait-Window $p2
     Start-Sleep -Milliseconds 600
-    if ([E2E]::TextOf($window2) -notlike '*dempdf-e2e-main*') { throw 'Last folder was not restored.' }
+    if ([E2E]::TextOf($window2) -notlike '*pdf-tool-e2e-main*') { throw 'Last folder was not restored.' }
     $autoOpen2 = [E2E]::Find($window2, 'Button', 'Tự mở báo cáo HTML')
     if ([E2E]::SendMessage($autoOpen2, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero) -ne 0) { throw 'Checkbox state was not restored.' }
     $rect = New-Object 'E2E+RECT'
@@ -316,7 +316,7 @@ try {
     Start-Sleep -Milliseconds 400
     $list2 = [E2E]::FindList($window2)
     Wait-Rows $list2 2
-    if ([E2E]::TextOf($window2) -notlike '*dempdf-e2e-drop*') { throw 'Drop did not select the dropped folder.' }
+    if ([E2E]::TextOf($window2) -notlike '*pdf-tool-e2e-drop*') { throw 'Drop did not select the dropped folder.' }
     Write-Output 'PASS drag & drop: dropped folder selected and scanned'
     Close-App $p2 $window2
 
@@ -363,7 +363,7 @@ try {
     [E2E]::DoubleClickAt($listRect.Left + 120, $listRect.Top + 38, [ref]$previous)
     $dialog = [IntPtr]::Zero
     for ($i = 0; $i -lt 40; $i++) {
-        $dialog = [E2E]::FindWindow('#32770', 'DemPDF')
+        $dialog = [E2E]::FindWindow('#32770', 'PDF Tool')
         if ($dialog -ne [IntPtr]::Zero) { break }
         Start-Sleep -Milliseconds 150
     }

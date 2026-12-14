@@ -1,4 +1,4 @@
-//! Small JSON-backed user settings stored under `%APPDATA%\DemPDF`.
+//! Small JSON-backed user settings stored under `%APPDATA%\PDF Tool`.
 //!
 //! The file format is intentionally tiny (a flat object of strings, booleans
 //! and integers) so no extra serialization dependency is needed, and the
@@ -45,9 +45,25 @@ impl Default for Settings {
     }
 }
 
-/// `%APPDATA%\DemPDF\settings.json`, with reasonable fallbacks when the
+/// `%APPDATA%\PDF Tool\settings.json`, with reasonable fallbacks when the
 /// environment variables are missing.
 pub fn settings_path() -> PathBuf {
+    let base = std::env::var_os("APPDATA")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|value| !value.is_empty())
+                .map(|profile| PathBuf::from(profile).join("AppData").join("Roaming"))
+        })
+        .unwrap_or_else(std::env::temp_dir);
+
+    base.join("PDF Tool").join("settings.json")
+}
+
+/// Previous `%APPDATA%\DemPDF\settings.json` location, kept only to migrate
+/// settings the first time the renamed application starts.
+fn legacy_settings_path() -> PathBuf {
     let base = std::env::var_os("APPDATA")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -62,9 +78,23 @@ pub fn settings_path() -> PathBuf {
 }
 
 /// Loads the settings from the default location, falling back to defaults
-/// when the file does not exist or cannot be parsed.
+/// when the file does not exist or cannot be parsed. Settings saved by the
+/// previous `DemPDF` name are migrated automatically on first launch.
 pub fn load() -> Settings {
-    load_from(&settings_path())
+    let path = settings_path();
+    if path.exists() {
+        return load_from(&path);
+    }
+
+    let legacy = legacy_settings_path();
+    if legacy != path && legacy.exists() {
+        let migrated = load_from(&legacy);
+        // Best effort: keep running with the old values even if the copy fails.
+        let _ = save_to(&path, &migrated);
+        return migrated;
+    }
+
+    Settings::default()
 }
 
 /// Saves the settings to the default location.
@@ -404,7 +434,7 @@ mod tests {
             .as_nanos();
         std::env::temp_dir()
             .join(format!(
-                "dempdf-settings-test-{label}-{}-{nanos}",
+                "pdf-tool-settings-test-{label}-{}-{nanos}",
                 std::process::id()
             ))
             .join("settings.json")
@@ -513,6 +543,14 @@ mod tests {
     fn default_location_is_under_the_app_data_folder() {
         let path = settings_path();
         assert_eq!(path.file_name().unwrap(), "settings.json");
-        assert_eq!(path.parent().unwrap().file_name().unwrap(), "DemPDF");
+        assert_eq!(path.parent().unwrap().file_name().unwrap(), "PDF Tool");
+    }
+
+    #[test]
+    fn legacy_location_is_kept_for_migration() {
+        let legacy = legacy_settings_path();
+        assert_eq!(legacy.file_name().unwrap(), "settings.json");
+        assert_eq!(legacy.parent().unwrap().file_name().unwrap(), "DemPDF");
+        assert_ne!(legacy, settings_path());
     }
 }

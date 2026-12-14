@@ -273,7 +273,7 @@ where
 {
     let (sender, receiver) = mpsc::sync_channel(1);
     let spawned = thread::Builder::new()
-        .name("dempdf-pdf".to_string())
+        .name("pdf-tool-pdf".to_string())
         .spawn(move || {
             let result = panic::catch_unwind(AssertUnwindSafe(task)).ok();
             let _ = sender.send(result);
@@ -507,7 +507,7 @@ mod tests {
                 .unwrap()
                 .as_nanos();
             let path = std::env::temp_dir().join(format!(
-                "dempdf-test-{label}-{}-{nanos}",
+                "pdf-tool-test-{label}-{}-{nanos}",
                 std::process::id()
             ));
             fs::create_dir_all(&path).unwrap();

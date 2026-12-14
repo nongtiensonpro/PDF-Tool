@@ -1,4 +1,4 @@
-# DemPDF
+﻿# PDF Tool
 
 Ứng dụng desktop Windows (Rust, Win32 gốc qua `native-windows-gui`) dùng để:
 
@@ -30,13 +30,13 @@ cargo run --release
 Hoặc dùng tệp đã build:
 
 ```text
-target\release\dempdf.exe
+target\release\pdf-tool.exe
 ```
 
 Có thể truyền sẵn thư mục cần quét (tuỳ chọn):
 
 ```powershell
-target\release\dempdf.exe "D:\Tài liệu"
+target\release\pdf-tool.exe "D:\Tài liệu"
 ```
 
 Ứng dụng sẽ chọn sẵn thư mục đó; chỉ cần nhấn **Bắt đầu đếm**.
@@ -56,12 +56,12 @@ target\release\dempdf.exe "D:\Tài liệu"
    vừa quét với tên dạng:
 
    ```text
-   bao-cao-dem-pdf_<tên-thư-mục>_<YYYYMMDD_HHMMSS>.html
-   bao-cao-dem-pdf_<tên-thư-mục>_<YYYYMMDD_HHMMSS>.csv
+   bao-cao-pdf-tool_<tên-thư-mục>_<YYYYMMDD_HHMMSS>.html
+   bao-cao-pdf-tool_<tên-thư-mục>_<YYYYMMDD_HHMMSS>.csv
    ```
 
    Nếu không ghi được vào thư mục đã quét (đĩa chỉ đọc, thư mục bị bảo vệ…), báo
-   cáo được lưu vào `%USERPROFILE%\Documents\DemPDF` và hộp thoại sẽ thông báo
+   cáo được lưu vào `%USERPROFILE%\Documents\PDF Tool` và hộp thoại sẽ thông báo
    đường dẫn dự phòng. Khi ô **Tự mở báo cáo HTML sau khi xuất** được chọn, báo
    cáo HTML sẽ mở trong trình duyệt mặc định sau khi xuất.
 5. Nhấn **Mở thư mục** để mở thư mục đã quét trong File Explorer.
@@ -71,7 +71,7 @@ target\release\dempdf.exe "D:\Tài liệu"
 
 ## Thiết lập được lưu
 
-Ứng dụng tự lưu vào `%APPDATA%\DemPDF\settings.json` khi đóng cửa sổ:
+Ứng dụng tự lưu vào `%APPDATA%\PDF Tool\settings.json` khi đóng cửa sổ:
 
 - Thư mục đã chọn gần nhất.
 - Trạng thái **Bao gồm tất cả thư mục con** và **Tự mở báo cáo HTML sau khi xuất**.

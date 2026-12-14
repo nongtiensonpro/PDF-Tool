@@ -199,16 +199,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dempdf"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "native-windows-gui",
- "pdf",
- "winapi",
-]
-
-[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -525,6 +515,16 @@ dependencies = [
  "snafu",
  "stringprep",
  "weezl",
+]
+
+[[package]]
+name = "pdf-tool"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "native-windows-gui",
+ "pdf",
+ "winapi",
 ]
 
 [[package]]

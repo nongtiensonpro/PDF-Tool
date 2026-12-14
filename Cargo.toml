@@ -1,5 +1,5 @@
 [package]
-name = "dempdf"
+name = "pdf-tool"
 version = "0.1.0"
 edition = "2021"
 description = "Ứng dụng Windows đếm số trang PDF trong một thư mục và xuất báo cáo chi tiết"

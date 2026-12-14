@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use dempdf::report::{csv_report, html_report, write_csv_report, write_html_report};
-use dempdf::scan::{scan_folder, ScanUpdate};
+use pdf_tool::report::{csv_report, html_report, write_csv_report, write_html_report};
+use pdf_tool::scan::{scan_folder, ScanUpdate};
 
 struct TempFolder(PathBuf);
 
@@ -19,7 +19,7 @@ impl TempFolder {
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "dempdf-integration-{label}-{}-{nanos}",
+            "pdf-tool-integration-{label}-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&path).unwrap();

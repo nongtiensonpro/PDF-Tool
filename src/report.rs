@@ -31,7 +31,7 @@ pub fn fallback_report_dir() -> PathBuf {
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    base.join("Documents").join("DemPDF")
+    base.join("Documents").join("PDF Tool")
 }
 
 fn write_report_file(report: &ScanReport, extension: &str, bytes: &[u8]) -> io::Result<PathBuf> {
@@ -46,7 +46,7 @@ fn write_report_file_with_fallback(
 ) -> io::Result<PathBuf> {
     let timestamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
     let slug = sanitize_for_filename(&report.folder_name);
-    let prefix = format!("bao-cao-dem-pdf_{slug}_{timestamp}");
+    let prefix = format!("bao-cao-pdf-tool_{slug}_{timestamp}");
 
     match write_unique_report(&report.folder, &prefix, extension, bytes) {
         Ok(path) => Ok(path),
@@ -162,7 +162,7 @@ pub fn html_report(report: &ScanReport) -> String {
     html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
     let _ = writeln!(
         html,
-        "<meta name=\"generator\" content=\"DemPDF {VERSION}\">\n<title>Báo cáo đếm trang PDF – {folder_name}</title>"
+        "<meta name=\"generator\" content=\"PDF Tool {VERSION}\">\n<title>Báo cáo đếm trang PDF – {folder_name}</title>"
     );
     html.push_str("<style>");
     html.push_str(CSS);
@@ -211,7 +211,7 @@ pub fn html_report(report: &ScanReport) -> String {
     let _ = writeln!(
         html,
         "<footer class=\"footnote\">\
-            <p><strong>DemPDF v{VERSION}</strong> · Báo cáo được tạo tự động.</p>\
+            <p><strong>PDF Tool v{VERSION}</strong> · Báo cáo được tạo tự động.</p>\
             <p>Số trang được đọc trực tiếp từ cấu trúc của từng tệp PDF. Với PDF bị mã hóa, hỏng hoặc có cấu trúc bất thường, số trang có thể không đọc được và tệp sẽ được đánh dấu lỗi.</p>\
         </footer>"
     );
@@ -980,8 +980,10 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let folder =
-            std::env::temp_dir().join(format!("dempdf-report-test-{}-{nanos}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!(
+            "pdf-tool-report-test-{}-{nanos}",
+            std::process::id()
+        ));
         fs::create_dir_all(&folder).unwrap();
 
         let mut report = sample_report();
@@ -1000,7 +1002,7 @@ mod tests {
             .file_name()
             .unwrap()
             .to_string_lossy()
-            .starts_with("bao-cao-dem-pdf_"));
+            .starts_with("bao-cao-pdf-tool_"));
         assert_eq!(first.extension().unwrap(), "html");
         assert_eq!(csv.extension().unwrap(), "csv");
 
@@ -1023,7 +1025,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let base = std::env::temp_dir().join(format!(
-            "dempdf-fallback-test-{}-{nanos}",
+            "pdf-tool-fallback-test-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&base).unwrap();
@@ -1072,7 +1074,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let base = std::env::temp_dir().join(format!(
-            "dempdf-fallback-fail-{}-{nanos}",
+            "pdf-tool-fallback-fail-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&base).unwrap();
@@ -1096,7 +1098,7 @@ mod tests {
     #[test]
     fn fallback_directory_lives_under_the_user_profile() {
         let fallback = fallback_report_dir();
-        assert_eq!(fallback.file_name().unwrap(), "DemPDF");
+        assert_eq!(fallback.file_name().unwrap(), "PDF Tool");
         assert!(fallback.is_absolute());
     }
 }

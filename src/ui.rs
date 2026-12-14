@@ -28,12 +28,12 @@ use winapi::um::winuser::{
     TPM_RETURNCMD, TPM_RIGHTBUTTON, VK_F5, WM_KEYDOWN, WM_NOTIFY, WM_NULL, WM_PAINT,
 };
 
-use dempdf::report::{write_csv_report, write_html_report, VERSION};
-use dempdf::scan::{folder_display_name, scan_folder, FileReport, ScanReport, ScanUpdate};
-use dempdf::settings::{self, Settings, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
-use dempdf::util::{format_bytes, format_number, format_system_time_short, truncate};
+use pdf_tool::report::{write_csv_report, write_html_report, VERSION};
+use pdf_tool::scan::{folder_display_name, scan_folder, FileReport, ScanReport, ScanUpdate};
+use pdf_tool::settings::{self, Settings, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+use pdf_tool::util::{format_bytes, format_number, format_system_time_short, truncate};
 
-const WINDOW_TITLE: &str = "DemPDF – Đếm số trang PDF";
+const WINDOW_TITLE: &str = "PDF Tool – Đếm số trang PDF";
 const MARGIN: i32 = 20;
 const BOTTOM_BUTTONS_WIDTH: i32 = 411;
 const LIST_TOP: i32 = 316;
@@ -139,7 +139,7 @@ fn open_row_file(owner: nwg::ControlHandle, path: &Path) {
     if let Err(error) = open_with_default_app(path) {
         nwg::modal_error_message(
             owner,
-            "DemPDF",
+            "PDF Tool",
             &format!("Không mở được tệp:\n{}\n\n{error}", path.display()),
         );
     }
@@ -230,7 +230,7 @@ fn show_row_menu(owner: nwg::ControlHandle, path: &Path) {
                 {
                     nwg::modal_error_message(
                         owner,
-                        "DemPDF",
+                        "PDF Tool",
                         &format!("Không mở được thư mục:\n{err}"),
                     );
                 }
@@ -239,7 +239,7 @@ fn show_row_menu(owner: nwg::ControlHandle, path: &Path) {
                 if !copy_to_clipboard(&path.display().to_string()) {
                     nwg::modal_error_message(
                         owner,
-                        "DemPDF",
+                        "PDF Tool",
                         "Không sao chép được đường dẫn vào bộ nhớ tạm.",
                     );
                 }
@@ -375,7 +375,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
 
     let mut title = nwg::Label::default();
     nwg::Label::builder()
-        .text("DemPDF")
+        .text("PDF Tool")
         .position((MARGIN, 12))
         .size((520, 36))
         .font(Some(&fonts.title))
@@ -1027,7 +1027,7 @@ fn choose_folder(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     if let Err(err) = builder.build(&mut dialog) {
         nwg::modal_error_message(
             ui.window.handle,
-            "DemPDF",
+            "PDF Tool",
             &format!("Không tạo được hộp thoại chọn thư mục: {err}"),
         );
         return;
@@ -1042,7 +1042,7 @@ fn choose_folder(ui: &Ui, state: &Rc<RefCell<AppState>>) {
         Err(err) => {
             nwg::modal_error_message(
                 ui.window.handle,
-                "DemPDF",
+                "PDF Tool",
                 &format!("Không đọc được thư mục đã chọn: {err}"),
             );
             return;
@@ -1052,7 +1052,7 @@ fn choose_folder(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     if !selected.is_dir() {
         nwg::modal_error_message(
             ui.window.handle,
-            "DemPDF",
+            "PDF Tool",
             "Đường dẫn đã chọn không phải là thư mục.",
         );
         return;
@@ -1065,7 +1065,7 @@ fn select_folder(ui: &Ui, state: &Rc<RefCell<AppState>>, selected: PathBuf) {
     let display = selected.display().to_string();
     ui.folder_input.set_text(&display);
     ui.window
-        .set_text(&format!("DemPDF – {}", folder_display_name(&selected)));
+        .set_text(&format!("PDF Tool – {}", folder_display_name(&selected)));
 
     clear_rows(ui, state);
 
@@ -1108,7 +1108,7 @@ fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
         Some(_) => {
             nwg::modal_error_message(
                 ui.window.handle,
-                "DemPDF",
+                "PDF Tool",
                 "Thư mục đã chọn không còn tồn tại. Vui lòng chọn lại.",
             );
             return;
@@ -1116,7 +1116,7 @@ fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
         None => {
             nwg::modal_info_message(
                 ui.window.handle,
-                "DemPDF",
+                "PDF Tool",
                 "Vui lòng chọn một thư mục chứa tệp PDF trước khi bắt đầu.",
             );
             return;
@@ -1159,7 +1159,7 @@ fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     let cancel_for_thread = Arc::clone(&cancel);
 
     let spawn_result = std::thread::Builder::new()
-        .name("dempdf-scan".to_string())
+        .name("pdf-tool-scan".to_string())
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 scan_folder(
@@ -1200,7 +1200,7 @@ fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
             ui.open_button.set_enabled(folder.is_dir());
             nwg::modal_error_message(
                 ui.window.handle,
-                "DemPDF",
+                "PDF Tool",
                 &format!("Không tạo được tiến trình quét: {err}"),
             );
         }
@@ -1665,7 +1665,7 @@ fn fail_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, error: &str) 
     ui.progress.set_state(nwg::ProgressBarState::Error);
     ui.progress_label.set_text("Quá trình quét dừng do lỗi.");
     ui.status_label.set_text(&format!("Lỗi: {error}"));
-    nwg::modal_error_message(ui.window.handle, "DemPDF", error);
+    nwg::modal_error_message(ui.window.handle, "PDF Tool", error);
 }
 
 fn join_worker(state: &Rc<RefCell<AppState>>) {
@@ -1722,7 +1722,7 @@ fn export_report(ui: &Ui, state: &Rc<RefCell<AppState>>, kind: ReportKind) {
         None => {
             nwg::modal_info_message(
                 ui.window.handle,
-                "DemPDF",
+                "PDF Tool",
                 "Hãy quét một thư mục trước khi xuất báo cáo.",
             );
             return;
@@ -1745,7 +1745,7 @@ fn export_report(ui: &Ui, state: &Rc<RefCell<AppState>>, kind: ReportKind) {
                 .set_text(&format!("Đã xuất báo cáo: {}", truncate(&file_name, 72)));
 
             // Reports are written next to the scanned files; when that folder
-            // is read-only the report falls back to Documents\DemPDF.
+            // is read-only the report falls back to Documents\PDF Tool.
             let fell_back = path.parent() != Some(report.folder.as_path());
             let fallback_note = if fell_back {
                 let folder = path
@@ -1764,7 +1764,7 @@ fn export_report(ui: &Ui, state: &Rc<RefCell<AppState>>, kind: ReportKind) {
                 path.display(),
                 report.folder.display()
             );
-            nwg::modal_info_message(ui.window.handle, "DemPDF", &message);
+            nwg::modal_info_message(ui.window.handle, "PDF Tool", &message);
 
             if is_html && ui.auto_open_check.check_state() == nwg::CheckBoxState::Checked {
                 if let Err(error) = open_with_default_app(&path) {
@@ -1779,7 +1779,7 @@ fn export_report(ui: &Ui, state: &Rc<RefCell<AppState>>, kind: ReportKind) {
                 "Không ghi được tệp báo cáo vào thư mục:\n{}\n\nLỗi: {err}",
                 report.folder.display()
             );
-            nwg::modal_error_message(ui.window.handle, "DemPDF", &message);
+            nwg::modal_error_message(ui.window.handle, "PDF Tool", &message);
             ui.status_label.set_text("Không xuất được báo cáo.");
         }
     }
@@ -1800,7 +1800,7 @@ fn open_folder(ui: &Ui, state: &Rc<RefCell<AppState>>) {
         _ => {
             nwg::modal_error_message(
                 ui.window.handle,
-                "DemPDF",
+                "PDF Tool",
                 "Thư mục không còn tồn tại trên máy.",
             );
             return;
@@ -1813,7 +1813,7 @@ fn open_folder(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     {
         nwg::modal_error_message(
             ui.window.handle,
-            "DemPDF",
+            "PDF Tool",
             &format!("Không mở được thư mục:\n{err}"),
         );
     }
