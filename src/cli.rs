@@ -211,12 +211,11 @@ pub fn run_scan_cli(options: &CliOptions) -> i32 {
     }
     if !options.quiet {
         eprintln!(
-            "Hoàn tất: {} tệp PDF, {} trang, {} lỗi, {} ({}) trong {} thư mục.",
+            "Hoàn tất: {} tệp PDF, {} trang, {} lỗi, {} A4 trong {} thư mục.",
             format_number(report.pdf_count() as u64),
             format_number(report.total_pages()),
             format_number(report.error_count() as u64),
             format_number(report.total_a4_pages() as u64),
-            "trang A4 quy đổi",
             format_number(report.folder_count() as u64)
         );
     }

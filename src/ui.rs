@@ -210,7 +210,7 @@ fn open_selected_row(owner: nwg::ControlHandle, state: &Rc<RefCell<AppState>>, l
             list_handle,
             LVM_GETNEXTITEM,
             (-1isize) as usize,
-            LVNI_SELECTED as isize,
+            LVNI_SELECTED,
         )
     };
     if index < 0 {
@@ -284,14 +284,12 @@ fn show_row_menu(owner: nwg::ControlHandle, path: &Path) {
                     );
                 }
             }
-            MENU_COPY_PATH => {
-                if !copy_to_clipboard(&path.display().to_string()) {
-                    nwg::modal_error_message(
-                        owner,
-                        "PDF Tool",
-                        "Không sao chép được đường dẫn vào bộ nhớ tạm.",
-                    );
-                }
+            MENU_COPY_PATH if !copy_to_clipboard(&path.display().to_string()) => {
+                nwg::modal_error_message(
+                    owner,
+                    "PDF Tool",
+                    "Không sao chép được đường dẫn vào bộ nhớ tạm.",
+                );
             }
             _ => {}
         }
@@ -1887,7 +1885,7 @@ fn rebuild_folder_groups(
     if let Some(root_rows) = per_folder.remove(&None) {
         ordered.push((None, root_rows));
     }
-    ordered.extend(per_folder.into_iter());
+    ordered.extend(per_folder);
 
     let mut visible = Vec::with_capacity(ordered.len());
     let mut display_index = 0usize;
@@ -2009,7 +2007,7 @@ fn row_matches_filter(file: &FileReport, filter: &str, errors_only: bool) -> boo
 /// Sorts already-filtered rows by column, honouring the direction flag.
 fn sort_rows(rows: &mut [(usize, &FileReport)], column: Option<usize>, ascending: bool) {
     if let Some(column) = column {
-        rows.sort_by(|(_, a), (_, b)| sort_key(a, column).cmp(&sort_key(b, column)));
+        rows.sort_by_key(|(_, a)| sort_key(a, column));
         if !ascending {
             rows.reverse();
         }
@@ -2451,7 +2449,7 @@ fn show_report(ui: &Ui, report: &ScanReport) {
         format_number(report.pdf_count() as u64),
         format_number(report.folder_count() as u64),
         format_number(report.total_pages()),
-        format!("{:.1}", report.total_a4_pages())
+        format_a4(report.total_a4_pages())
     ));
 }
 
@@ -2773,7 +2771,7 @@ mod tests {
         let small = FileReport::test_file_sized("b.pdf", "b.pdf", Some(1), 300, None);
         let big = FileReport::test_file_sized("a.pdf", "a.pdf", Some(9), 100, None);
         let broken = FileReport::test_file_sized("c.pdf", "c.pdf", None, 200, Some("hỏng"));
-        let files = vec![small, big, broken];
+        let files = [small, big, broken];
 
         let mut rows: Vec<(usize, &FileReport)> = files.iter().enumerate().collect();
         sort_rows(&mut rows, Some(3), true);
