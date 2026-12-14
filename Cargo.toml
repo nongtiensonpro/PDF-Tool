@@ -1,0 +1,16 @@
+[package]
+name = "dempdf"
+version = "0.1.0"
+edition = "2021"
+description = "Ứng dụng Windows đếm số trang PDF trong một thư mục và xuất báo cáo chi tiết"
+license = "MIT"
+
+[dependencies]
+native-windows-gui = { version = "1.0.13", features = ["file-dialog", "high-dpi", "list-view", "notice", "progress-bar"] }
+pdf = { version = "=0.9.1", default-features = false }
+chrono = { version = "=0.4.39", default-features = false, features = ["clock", "std"] }
+winapi = { version = "0.3.9", features = ["commctrl", "shellapi", "winbase", "wingdi", "winuser"] }
+
+[profile.release]
+strip = true
+lto = "thin"

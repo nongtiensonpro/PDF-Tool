@@ -1,0 +1,1977 @@
+use std::cell::{Cell, RefCell};
+use std::ffi::OsStr;
+use std::mem::{size_of, zeroed};
+use std::os::windows::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use native_windows_gui as nwg;
+use nwg::{Event, EventData};
+use winapi::shared::windef::{HWND, RECT};
+use winapi::um::commctrl::{
+    CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NEWFONT, CDRF_NOTIFYITEMDRAW,
+    LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_GETITEMSTATE, LVM_SETITEMSTATE, NMITEMACTIVATE,
+    NMLVCUSTOMDRAW, NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK,
+};
+use winapi::um::shellapi::ShellExecuteW;
+use winapi::um::winbase::{GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use winapi::um::wingdi::{CreateSolidBrush, DeleteObject};
+use winapi::um::winuser::{
+    AppendMenuW, BeginPaint, CloseClipboard, CreatePopupMenu, DestroyMenu, EmptyClipboard,
+    EndPaint, FillRect, GetCursorPos, GetSystemMetrics, OpenClipboard, PostMessageW, SendMessageW,
+    SetClipboardData, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu, CF_UNICODETEXT,
+    MF_SEPARATOR, MF_STRING, NMHDR, PAINTSTRUCT, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNORMAL,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, VK_F5, WM_KEYDOWN, WM_NOTIFY, WM_NULL, WM_PAINT,
+};
+
+use dempdf::report::{write_csv_report, write_html_report, VERSION};
+use dempdf::scan::{folder_display_name, scan_folder, FileReport, ScanReport, ScanUpdate};
+use dempdf::settings::{self, Settings, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
+use dempdf::util::{format_bytes, format_number, format_system_time_short, truncate};
+
+const WINDOW_TITLE: &str = "DemPDF – Đếm số trang PDF";
+const MARGIN: i32 = 20;
+const BOTTOM_BUTTONS_WIDTH: i32 = 411;
+const LIST_TOP: i32 = 316;
+const LIST_BOTTOM_SPACE: i32 = 76;
+const RULE_Y: i32 = 80;
+const RULE_COLOR: [u8; 3] = [220, 227, 232];
+
+const COL_STT: i32 = 40;
+const COL_FOLDER: i32 = 240;
+const COL_PAGES: i32 = 64;
+const COL_SIZE: i32 = 90;
+const COL_MODIFIED: i32 = 112;
+const COL_STATUS: i32 = 140;
+
+const ROOT_BG: [u8; 3] = [226, 244, 240];
+const ROOT_INK: [u8; 3] = [10, 79, 86];
+const LEVEL1_BG: [u8; 3] = [255, 243, 222];
+const LEVEL1_INK: [u8; 3] = [122, 75, 0];
+const LEVEL2_BG: [u8; 3] = [232, 241, 252];
+const LEVEL2_INK: [u8; 3] = [28, 79, 134];
+const LEVEL3_BG: [u8; 3] = [243, 237, 255];
+const LEVEL3_INK: [u8; 3] = [86, 55, 138];
+const ERROR_BG: [u8; 3] = [255, 235, 232];
+const ERROR_INK: [u8; 3] = [138, 28, 19];
+
+const LEGEND: [(&str, [u8; 3]); 5] = [
+    ("GỐC", ROOT_BG),
+    ("CẤP 1", LEVEL1_BG),
+    ("CẤP 2", LEVEL2_BG),
+    ("CẤP 3+", LEVEL3_BG),
+    ("LỖI", ERROR_BG),
+];
+
+/// Background/text colors for one row of the result list.
+#[derive(Clone, Copy)]
+struct RowStyle {
+    depth: usize,
+    error: bool,
+}
+
+impl RowStyle {
+    fn from_file(file: &FileReport) -> Self {
+        Self {
+            depth: file.folder_depth(),
+            error: !file.success(),
+        }
+    }
+
+    /// Returns `(background, text)` colors for the row.
+    fn colors(self) -> ([u8; 3], [u8; 3]) {
+        if self.error {
+            return (ERROR_BG, ERROR_INK);
+        }
+
+        match self.depth {
+            0 => (ROOT_BG, ROOT_INK),
+            1 => (LEVEL1_BG, LEVEL1_INK),
+            2 => (LEVEL2_BG, LEVEL2_INK),
+            _ => (LEVEL3_BG, LEVEL3_INK),
+        }
+    }
+}
+
+fn colorref(color: [u8; 3]) -> u32 {
+    color[0] as u32 | ((color[1] as u32) << 8) | ((color[2] as u32) << 16)
+}
+
+/* ------------------------------------------------------------------------- */
+/* Small Win32 helpers                                                       */
+/* ------------------------------------------------------------------------- */
+
+const MENU_OPEN_FILE: usize = 1;
+const MENU_OPEN_CONTAINING_FOLDER: usize = 2;
+const MENU_COPY_PATH: usize = 3;
+
+fn to_wide(text: &OsStr) -> Vec<u16> {
+    text.encode_wide().chain(std::iter::once(0)).collect()
+}
+
+/// Opens a file or folder with its default Windows application.
+fn open_with_default_app(path: &Path) -> Result<(), String> {
+    let operation = to_wide(OsStr::new("open"));
+    let file = to_wide(path.as_os_str());
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            file.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    } as isize;
+
+    if result > 32 {
+        Ok(())
+    } else {
+        Err(format!("ShellExecute trả về mã {result}"))
+    }
+}
+
+fn open_row_file(owner: nwg::ControlHandle, path: &Path) {
+    if let Err(error) = open_with_default_app(path) {
+        nwg::modal_error_message(
+            owner,
+            "DemPDF",
+            &format!("Không mở được tệp:\n{}\n\n{error}", path.display()),
+        );
+    }
+}
+
+fn copy_to_clipboard(text: &str) -> bool {
+    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+    let bytes = wide.len() * size_of::<u16>();
+
+    unsafe {
+        let memory = GlobalAlloc(GMEM_MOVEABLE, bytes);
+        if memory.is_null() {
+            return false;
+        }
+
+        let target = GlobalLock(memory);
+        if target.is_null() {
+            GlobalFree(memory);
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), target as *mut u16, wide.len());
+        GlobalUnlock(memory);
+
+        if OpenClipboard(std::ptr::null_mut()) == 0 {
+            GlobalFree(memory);
+            return false;
+        }
+
+        let stored = EmptyClipboard() != 0 && !SetClipboardData(CF_UNICODETEXT, memory).is_null();
+        CloseClipboard();
+        if !stored {
+            GlobalFree(memory);
+        }
+        stored
+    }
+}
+
+/// Shows the context menu for a result row and performs the chosen action.
+fn show_row_menu(owner: nwg::ControlHandle, path: &Path) {
+    let Some(hwnd) = owner.hwnd() else {
+        return;
+    };
+
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return;
+        }
+
+        let open = to_wide(OsStr::new("Mở tệp PDF"));
+        let folder = to_wide(OsStr::new("Mở thư mục chứa tệp"));
+        let copy = to_wide(OsStr::new("Sao chép đường dẫn"));
+        AppendMenuW(menu, MF_STRING, MENU_OPEN_FILE, open.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        AppendMenuW(
+            menu,
+            MF_STRING,
+            MENU_OPEN_CONTAINING_FOLDER,
+            folder.as_ptr(),
+        );
+        AppendMenuW(menu, MF_STRING, MENU_COPY_PATH, copy.as_ptr());
+        SetMenuDefaultItem(menu, MENU_OPEN_FILE as u32, 0);
+
+        let mut point = zeroed();
+        GetCursorPos(&mut point);
+        SetForegroundWindow(hwnd);
+        let command = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            point.x,
+            point.y,
+            0,
+            hwnd,
+            std::ptr::null(),
+        ) as usize;
+        PostMessageW(hwnd, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+
+        match command {
+            MENU_OPEN_FILE => open_row_file(owner, path),
+            MENU_OPEN_CONTAINING_FOLDER => {
+                let Some(folder) = path.parent() else {
+                    return;
+                };
+                if let Err(err) = std::process::Command::new("explorer.exe")
+                    .arg(folder)
+                    .spawn()
+                {
+                    nwg::modal_error_message(
+                        owner,
+                        "DemPDF",
+                        &format!("Không mở được thư mục:\n{err}"),
+                    );
+                }
+            }
+            MENU_COPY_PATH => {
+                if !copy_to_clipboard(&path.display().to_string()) {
+                    nwg::modal_error_message(
+                        owner,
+                        "DemPDF",
+                        "Không sao chép được đường dẫn vào bộ nhớ tạm.",
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Selects a single row in the ListView (used before showing its context menu).
+unsafe fn select_list_row(list_handle: HWND, index: usize) {
+    let mut item: LVITEMW = zeroed();
+    item.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+    item.state = 0;
+    SendMessageW(
+        list_handle,
+        LVM_SETITEMSTATE,
+        (-1isize) as usize,
+        &item as *const LVITEMW as isize,
+    );
+
+    item.state = LVIS_SELECTED | LVIS_FOCUSED;
+    SendMessageW(
+        list_handle,
+        LVM_SETITEMSTATE,
+        index,
+        &item as *const LVITEMW as isize,
+    );
+}
+
+/* ------------------------------------------------------------------------- */
+/* Fonts                                                                     */
+/* ------------------------------------------------------------------------- */
+
+struct Fonts {
+    title: nwg::Font,
+    subtitle: nwg::Font,
+    section: nwg::Font,
+    caption: nwg::Font,
+    value: nwg::Font,
+}
+
+fn make_font(size: u32, weight: u32) -> Result<nwg::Font, String> {
+    let mut font = nwg::Font::default();
+    nwg::Font::builder()
+        .family("Segoe UI")
+        .size(size)
+        .weight(weight)
+        .build(&mut font)
+        .map_err(|err| format!("Không tạo được font: {err}"))?;
+    Ok(font)
+}
+
+fn build_fonts() -> Result<Fonts, String> {
+    Ok(Fonts {
+        title: make_font(22, 600)?,
+        subtitle: make_font(10, 400)?,
+        section: make_font(10, 600)?,
+        caption: make_font(9, 600)?,
+        value: make_font(22, 700)?,
+    })
+}
+
+/* ------------------------------------------------------------------------- */
+/* UI                                                                        */
+/* ------------------------------------------------------------------------- */
+
+struct Ui {
+    title: nwg::Label,
+    subtitle: nwg::Label,
+    /// Physical-pixel rectangle of the header separator, painted in `WM_PAINT`.
+    rule_rect: Rc<Cell<(i32, i32, i32, i32)>>,
+    folder_label: nwg::Label,
+    folder_input: nwg::TextInput,
+    choose_button: nwg::Button,
+    recursive_check: nwg::CheckBox,
+    auto_open_check: nwg::CheckBox,
+    scan_button: nwg::Button,
+    cancel_button: nwg::Button,
+    progress_label: nwg::Label,
+    progress: nwg::ProgressBar,
+    pages_caption: nwg::Label,
+    pages_value: nwg::Label,
+    files_caption: nwg::Label,
+    files_value: nwg::Label,
+    errors_caption: nwg::Label,
+    errors_value: nwg::Label,
+    size_caption: nwg::Label,
+    size_value: nwg::Label,
+    results_title: nwg::Label,
+    results_hint: nwg::Label,
+    legend: Vec<nwg::Label>,
+    list: nwg::ListView,
+    status_label: nwg::Label,
+    open_button: nwg::Button,
+    html_button: nwg::Button,
+    csv_button: nwg::Button,
+    notice: nwg::Notice,
+    window: nwg::Window,
+}
+
+/// Restored window size in logical pixels, limited to the primary monitor so
+/// a window saved on a larger display cannot open partly off-screen.
+fn initial_window_size(settings: &Settings) -> (i32, i32) {
+    let scale = nwg::scale_factor().max(1.0);
+    let screen_width = (unsafe { GetSystemMetrics(SM_CXSCREEN) } as f64 / scale).round() as i32;
+    let screen_height = (unsafe { GetSystemMetrics(SM_CYSCREEN) } as f64 / scale).round() as i32;
+    let max_width = (screen_width - 80).max(MIN_WINDOW_WIDTH);
+    let max_height = (screen_height - 120).max(MIN_WINDOW_HEIGHT);
+
+    (
+        settings.window_width.clamp(MIN_WINDOW_WIDTH, max_width),
+        settings.window_height.clamp(MIN_WINDOW_HEIGHT, max_height),
+    )
+}
+
+fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
+    let window_title = format!("{WINDOW_TITLE} v{VERSION}");
+    let (start_width, start_height) = initial_window_size(settings);
+    let mut window = nwg::Window::default();
+    nwg::Window::builder()
+        .title(&window_title)
+        .size((start_width, start_height))
+        .center(true)
+        .accept_files(true)
+        .build(&mut window)
+        .map_err(|err| format!("Không tạo được cửa sổ: {err}"))?;
+
+    // The window builder passes its size straight to CreateWindowEx without
+    // scaling, unlike every other control. Reapply it through set_size so the
+    // window grows with the display scale factor instead of clipping.
+    window.set_size(start_width as u32, start_height as u32);
+
+    let mut title = nwg::Label::default();
+    nwg::Label::builder()
+        .text("DemPDF")
+        .position((MARGIN, 12))
+        .size((520, 36))
+        .font(Some(&fonts.title))
+        .parent(&window)
+        .build(&mut title)
+        .map_err(|err| format!("Không tạo được tiêu đề: {err}"))?;
+
+    let mut subtitle = nwg::Label::default();
+    nwg::Label::builder()
+        .text("Đếm số trang PDF trong một thư mục và xuất báo cáo chi tiết.")
+        .position((MARGIN + 2, 49))
+        .size((760, 20))
+        .font(Some(&fonts.subtitle))
+        .parent(&window)
+        .build(&mut subtitle)
+        .map_err(|err| format!("Không tạo được mô tả: {err}"))?;
+
+    let mut folder_label = nwg::Label::default();
+    nwg::Label::builder()
+        .text("Thư mục cần quét")
+        .position((MARGIN, 93))
+        .size((300, 18))
+        .font(Some(&fonts.section))
+        .parent(&window)
+        .build(&mut folder_label)
+        .map_err(|err| format!("Không tạo được nhãn thư mục: {err}"))?;
+
+    let mut folder_input = nwg::TextInput::default();
+    nwg::TextInput::builder()
+        .text("")
+        .placeholder_text(Some("Chưa chọn thư mục nào"))
+        .readonly(true)
+        .position((MARGIN, 112))
+        .size((840, 30))
+        .parent(&window)
+        .build(&mut folder_input)
+        .map_err(|err| format!("Không tạo được ô đường dẫn: {err}"))?;
+
+    let mut choose_button = nwg::Button::default();
+    nwg::Button::builder()
+        .text("Chọn thư mục…")
+        .position((870, 111))
+        .size((200, 32))
+        .parent(&window)
+        .build(&mut choose_button)
+        .map_err(|err| format!("Không tạo được nút chọn thư mục: {err}"))?;
+
+    let check_state = |enabled: bool| {
+        if enabled {
+            nwg::CheckBoxState::Checked
+        } else {
+            nwg::CheckBoxState::Unchecked
+        }
+    };
+
+    let mut recursive_check = nwg::CheckBox::default();
+    nwg::CheckBox::builder()
+        .text("Bao gồm tất cả thư mục con")
+        .check_state(check_state(settings.recursive))
+        .position((MARGIN, 155))
+        .size((280, 24))
+        .parent(&window)
+        .build(&mut recursive_check)
+        .map_err(|err| format!("Không tạo được tuỳ chọn quét: {err}"))?;
+
+    let mut auto_open_check = nwg::CheckBox::default();
+    nwg::CheckBox::builder()
+        .text("Tự mở báo cáo HTML sau khi xuất")
+        .check_state(check_state(settings.open_report_after_export))
+        .position((330, 155))
+        .size((390, 24))
+        .parent(&window)
+        .build(&mut auto_open_check)
+        .map_err(|err| format!("Không tạo được tuỳ chọn mở báo cáo: {err}"))?;
+
+    let mut scan_button = nwg::Button::default();
+    nwg::Button::builder()
+        .text("Bắt đầu đếm")
+        .position((818, 151))
+        .size((140, 34))
+        .parent(&window)
+        .build(&mut scan_button)
+        .map_err(|err| format!("Không tạo được nút bắt đầu: {err}"))?;
+
+    let mut cancel_button = nwg::Button::default();
+    nwg::Button::builder()
+        .text("Hủy")
+        .position((966, 151))
+        .size((90, 34))
+        .parent(&window)
+        .build(&mut cancel_button)
+        .map_err(|err| format!("Không tạo được nút hủy: {err}"))?;
+    cancel_button.set_enabled(false);
+
+    let mut progress_label = nwg::Label::default();
+    nwg::Label::builder()
+        .text("Sẵn sàng. Hãy chọn một thư mục để bắt đầu.")
+        .position((MARGIN, 193))
+        .size((1000, 18))
+        .parent(&window)
+        .build(&mut progress_label)
+        .map_err(|err| format!("Không tạo được dòng trạng thái quét: {err}"))?;
+
+    let mut progress = nwg::ProgressBar::default();
+    nwg::ProgressBar::builder()
+        .range(0..1)
+        .position((MARGIN, 215))
+        .size((1060, 10))
+        .parent(&window)
+        .build(&mut progress)
+        .map_err(|err| format!("Không tạo được thanh tiến trình: {err}"))?;
+
+    let mut pages_caption = nwg::Label::default();
+    nwg::Label::builder()
+        .text("TỔNG SỐ TRANG")
+        .position((MARGIN, 240))
+        .size((220, 16))
+        .font(Some(&fonts.caption))
+        .parent(&window)
+        .build(&mut pages_caption)
+        .map_err(|err| format!("Không tạo được nhãn tổng số trang: {err}"))?;
+
+    let mut pages_value = nwg::Label::default();
+    nwg::Label::builder()
+        .text("0")
+        .position((MARGIN, 256))
+        .size((220, 30))
+        .font(Some(&fonts.value))
+        .parent(&window)
+        .build(&mut pages_value)
+        .map_err(|err| format!("Không tạo được giá trị tổng số trang: {err}"))?;
+
+    let mut files_caption = nwg::Label::default();
+    nwg::Label::builder()
+        .text("SỐ TỆP PDF")
+        .position((MARGIN + 264, 240))
+        .size((220, 16))
+        .font(Some(&fonts.caption))
+        .parent(&window)
+        .build(&mut files_caption)
+        .map_err(|err| format!("Không tạo được nhãn số tệp: {err}"))?;
+
+    let mut files_value = nwg::Label::default();
+    nwg::Label::builder()
+        .text("0")
+        .position((MARGIN + 264, 256))
+        .size((220, 30))
+        .font(Some(&fonts.value))
+        .parent(&window)
+        .build(&mut files_value)
+        .map_err(|err| format!("Không tạo được giá trị số tệp: {err}"))?;
+
+    let mut errors_caption = nwg::Label::default();
+    nwg::Label::builder()
+        .text("TỆP LỖI")
+        .position((MARGIN + 528, 240))
+        .size((220, 16))
+        .font(Some(&fonts.caption))
+        .parent(&window)
+        .build(&mut errors_caption)
+        .map_err(|err| format!("Không tạo được nhãn tệp lỗi: {err}"))?;
+
+    let mut errors_value = nwg::Label::default();
+    nwg::Label::builder()
+        .text("0")
+        .position((MARGIN + 528, 256))
+        .size((220, 30))
+        .font(Some(&fonts.value))
+        .parent(&window)
+        .build(&mut errors_value)
+        .map_err(|err| format!("Không tạo được giá trị tệp lỗi: {err}"))?;
+
+    let mut size_caption = nwg::Label::default();
+    nwg::Label::builder()
+        .text("TỔNG DUNG LƯỢNG")
+        .position((MARGIN + 792, 240))
+        .size((268, 16))
+        .font(Some(&fonts.caption))
+        .parent(&window)
+        .build(&mut size_caption)
+        .map_err(|err| format!("Không tạo được nhãn dung lượng: {err}"))?;
+
+    let mut size_value = nwg::Label::default();
+    nwg::Label::builder()
+        .text("0 B")
+        .position((MARGIN + 792, 256))
+        .size((268, 30))
+        .font(Some(&fonts.value))
+        .parent(&window)
+        .build(&mut size_value)
+        .map_err(|err| format!("Không tạo được giá trị dung lượng: {err}"))?;
+
+    let mut results_title = nwg::Label::default();
+    nwg::Label::builder()
+        .text("Kết quả chi tiết")
+        .position((MARGIN, 292))
+        .size((300, 20))
+        .font(Some(&fonts.section))
+        .parent(&window)
+        .build(&mut results_title)
+        .map_err(|err| format!("Không tạo được tiêu đề kết quả: {err}"))?;
+
+    let mut results_hint = nwg::Label::default();
+    nwg::Label::builder()
+        .text("Chưa quét")
+        .h_align(nwg::HTextAlign::Right)
+        .position((700, 292))
+        .size((380, 20))
+        .font(Some(&fonts.subtitle))
+        .parent(&window)
+        .build(&mut results_hint)
+        .map_err(|err| format!("Không tạo được dòng tóm tắt kết quả: {err}"))?;
+
+    let mut legend = Vec::with_capacity(LEGEND.len());
+    for (text, background) in LEGEND {
+        let mut chip = nwg::Label::default();
+        nwg::Label::builder()
+            .text(text)
+            .position((0, 292))
+            .size((50, 20))
+            .h_align(nwg::HTextAlign::Center)
+            .font(Some(&fonts.caption))
+            .background_color(Some(background))
+            .parent(&window)
+            .build(&mut chip)
+            .map_err(|err| format!("Không tạo được chú thích màu: {err}"))?;
+        legend.push(chip);
+    }
+
+    let mut list = nwg::ListView::default();
+    nwg::ListView::builder()
+        .list_style(nwg::ListViewStyle::Detailed)
+        .ex_flags(nwg::ListViewExFlags::FULL_ROW_SELECT | nwg::ListViewExFlags::GRID)
+        .position((MARGIN, LIST_TOP))
+        .size((1060, 288))
+        .parent(&window)
+        .build(&mut list)
+        .map_err(|err| format!("Không tạo được bảng kết quả: {err}"))?;
+
+    list.set_headers_enabled(true);
+    insert_columns(&list);
+
+    let mut status_label = nwg::Label::default();
+    nwg::Label::builder()
+        .text("Chọn thư mục, sau đó nhấn “Bắt đầu đếm”.")
+        .position((MARGIN, 619))
+        .size((640, 20))
+        .font(Some(&fonts.subtitle))
+        .parent(&window)
+        .build(&mut status_label)
+        .map_err(|err| format!("Không tạo được dòng trạng thái: {err}"))?;
+
+    let mut open_button = nwg::Button::default();
+    nwg::Button::builder()
+        .text("Mở thư mục")
+        .position((649, 615))
+        .size((120, 34))
+        .parent(&window)
+        .build(&mut open_button)
+        .map_err(|err| format!("Không tạo được nút mở thư mục: {err}"))?;
+    open_button.set_enabled(false);
+
+    let mut html_button = nwg::Button::default();
+    nwg::Button::builder()
+        .text("Xuất HTML")
+        .position((777, 615))
+        .size((165, 34))
+        .parent(&window)
+        .build(&mut html_button)
+        .map_err(|err| format!("Không tạo được nút xuất HTML: {err}"))?;
+    html_button.set_enabled(false);
+
+    let mut csv_button = nwg::Button::default();
+    nwg::Button::builder()
+        .text("Xuất CSV")
+        .position((950, 615))
+        .size((110, 34))
+        .parent(&window)
+        .build(&mut csv_button)
+        .map_err(|err| format!("Không tạo được nút xuất CSV: {err}"))?;
+    csv_button.set_enabled(false);
+
+    let mut notice = nwg::Notice::default();
+    nwg::Notice::builder()
+        .parent(&window)
+        .build(&mut notice)
+        .map_err(|err| format!("Không tạo được bộ nhận thông báo: {err}"))?;
+
+    let ui = Ui {
+        title,
+        subtitle,
+        rule_rect: Rc::new(Cell::new((0, 0, 0, 0))),
+        folder_label,
+        folder_input,
+        choose_button,
+        recursive_check,
+        auto_open_check,
+        scan_button,
+        cancel_button,
+        progress_label,
+        progress,
+        pages_caption,
+        pages_value,
+        files_caption,
+        files_value,
+        errors_caption,
+        errors_value,
+        size_caption,
+        size_value,
+        results_title,
+        results_hint,
+        legend,
+        list,
+        status_label,
+        open_button,
+        html_button,
+        csv_button,
+        notice,
+        window,
+    };
+
+    let (width, height) = ui.window.size();
+    layout(&ui, width as i32, height as i32);
+
+    Ok(ui)
+}
+
+fn insert_columns(list: &nwg::ListView) {
+    let columns = [
+        ("STT", COL_STT, nwg::ListViewColumnFlags::RIGHT),
+        ("Thư mục", COL_FOLDER, nwg::ListViewColumnFlags::LEFT),
+        ("Tệp PDF", 350, nwg::ListViewColumnFlags::LEFT),
+        ("Số trang", COL_PAGES, nwg::ListViewColumnFlags::RIGHT),
+        ("Dung lượng", COL_SIZE, nwg::ListViewColumnFlags::RIGHT),
+        ("Sửa đổi", COL_MODIFIED, nwg::ListViewColumnFlags::LEFT),
+        ("Trạng thái", COL_STATUS, nwg::ListViewColumnFlags::LEFT),
+    ];
+
+    for (index, (text, width, fmt)) in columns.iter().enumerate() {
+        list.insert_column(nwg::InsertListViewColumn {
+            index: Some(index as i32),
+            fmt: Some(*fmt),
+            width: Some(*width),
+            text: Some((*text).to_string()),
+        });
+    }
+}
+
+fn layout(ui: &Ui, width: i32, height: i32) {
+    let width = width.max(900);
+    let height = height.max(560);
+    let full_width = width - MARGIN * 2;
+    let list_height = (height - LIST_TOP - LIST_BOTTOM_SPACE).max(120);
+
+    let scale = nwg::scale_factor();
+    let scaled_px = |value: i32| (value as f64 * scale).round() as i32;
+
+    ui.title.set_size(full_width as u32, 36);
+    ui.subtitle.set_size(full_width as u32, 20);
+    ui.folder_label.set_size(320.min(full_width) as u32, 18);
+    ui.results_title.set_size(320.min(full_width) as u32, 20);
+
+    // The separator is painted by the window itself (see `WM_PAINT` in
+    // `install_window_hooks`). A 1px-tall label would be vertically expanded by
+    // NWG's label alignment hook, which showed up as a thick band when the
+    // window was maximized.
+    let rule_top = scaled_px(RULE_Y);
+    ui.rule_rect.set((
+        scaled_px(MARGIN),
+        rule_top,
+        scaled_px(MARGIN + full_width),
+        rule_top + scaled_px(1).max(1),
+    ));
+    ui.window.invalidate();
+
+    let choose_width = 200;
+    let input_width = (full_width - choose_width - 8).max(260);
+    ui.folder_input.set_size(input_width as u32, 30);
+    ui.choose_button.set_position(MARGIN + input_width + 8, 111);
+    ui.choose_button.set_size(choose_width as u32, 32);
+
+    let scan_x = width - MARGIN - 90 - 8 - 140;
+    ui.scan_button.set_position(scan_x, 151);
+    ui.cancel_button.set_position(width - MARGIN - 90, 151);
+
+    ui.progress_label.set_size(full_width as u32, 18);
+    ui.progress.set_size(full_width as u32, 10);
+
+    let gap = 14;
+    let column_width = ((full_width - gap * 3) / 4).max(150);
+    let summary_x = [
+        MARGIN,
+        MARGIN + column_width + gap,
+        MARGIN + (column_width + gap) * 2,
+        MARGIN + (column_width + gap) * 3,
+    ];
+    let captions = [
+        &ui.pages_caption,
+        &ui.files_caption,
+        &ui.errors_caption,
+        &ui.size_caption,
+    ];
+    let values = [
+        &ui.pages_value,
+        &ui.files_value,
+        &ui.errors_value,
+        &ui.size_value,
+    ];
+    for index in 0..4 {
+        captions[index].set_position(summary_x[index], 240);
+        captions[index].set_size(column_width as u32, 16);
+        values[index].set_position(summary_x[index], 256);
+        values[index].set_size(column_width as u32, 30);
+    }
+
+    ui.results_hint.set_position(width - MARGIN - 380, 292);
+    ui.results_hint.set_size(380, 20);
+
+    let chip_width = 50;
+    let chip_gap = 5;
+    let legend_start = MARGIN + 180;
+    for (index, chip) in ui.legend.iter().enumerate() {
+        chip.set_position(legend_start + index as i32 * (chip_width + chip_gap), 292);
+        chip.set_size(chip_width as u32, 20);
+    }
+
+    ui.list.set_size(full_width as u32, list_height as u32);
+    let fixed_columns = COL_STT + COL_FOLDER + COL_PAGES + COL_SIZE + COL_MODIFIED + COL_STATUS;
+    let file_width = (full_width - fixed_columns - 24).max(180);
+    let scaled = |value: i32| scaled_px(value) as isize;
+    ui.list.set_column_width(0, scaled(COL_STT));
+    ui.list.set_column_width(1, scaled(COL_FOLDER));
+    ui.list.set_column_width(2, scaled(file_width));
+    ui.list.set_column_width(3, scaled(COL_PAGES));
+    ui.list.set_column_width(4, scaled(COL_SIZE));
+    ui.list.set_column_width(5, scaled(COL_MODIFIED));
+    ui.list.set_column_width(6, scaled(COL_STATUS));
+
+    let bottom_y = height - 65;
+    let buttons_x = width - MARGIN - BOTTOM_BUTTONS_WIDTH;
+    ui.status_label.set_position(MARGIN, bottom_y + 4);
+    ui.status_label
+        .set_size((buttons_x - MARGIN - 12).max(120) as u32, 20);
+    ui.open_button.set_position(buttons_x, bottom_y);
+    ui.html_button.set_position(buttons_x + 128, bottom_y);
+    ui.csv_button.set_position(buttons_x + 301, bottom_y);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Application state and worker messages                                     */
+/* ------------------------------------------------------------------------- */
+
+struct AppState {
+    folder: Option<PathBuf>,
+    scanning: bool,
+    scan_id: u64,
+    cancel: Option<Arc<AtomicBool>>,
+    worker: Option<JoinHandle<()>>,
+    sender: Sender<WorkerMessage>,
+    row_styles: Rc<RefCell<Vec<RowStyle>>>,
+    /// File path of each inserted row, used by double-click and the context menu.
+    row_paths: Rc<RefCell<Vec<PathBuf>>>,
+    last_report: Option<ScanReport>,
+    progress_total: usize,
+    progress_done: usize,
+    live_pages: u64,
+    live_size: u64,
+    live_ok: usize,
+    live_err: usize,
+    /// Last restored (non-maximized) client size in logical pixels.
+    normal_width: i32,
+    normal_height: i32,
+    maximized: bool,
+}
+
+impl AppState {
+    fn new(sender: Sender<WorkerMessage>, settings: &Settings) -> Self {
+        let (normal_width, normal_height) = initial_window_size(settings);
+        Self {
+            folder: None,
+            scanning: false,
+            scan_id: 0,
+            cancel: None,
+            worker: None,
+            sender,
+            row_styles: Rc::new(RefCell::new(Vec::new())),
+            row_paths: Rc::new(RefCell::new(Vec::new())),
+            last_report: None,
+            progress_total: 0,
+            progress_done: 0,
+            live_pages: 0,
+            live_size: 0,
+            live_ok: 0,
+            live_err: 0,
+            normal_width,
+            normal_height,
+            maximized: settings.maximized,
+        }
+    }
+}
+
+enum WorkerMessage {
+    Update { scan_id: u64, update: ScanUpdate },
+    Finished { scan_id: u64, report: ScanReport },
+    Failed { scan_id: u64, error: String },
+}
+
+/* ------------------------------------------------------------------------- */
+/* Event handling                                                            */
+/* ------------------------------------------------------------------------- */
+
+fn handle_event(
+    evt: Event,
+    evt_data: EventData,
+    handle: nwg::ControlHandle,
+    ui: &Ui,
+    state: &Rc<RefCell<AppState>>,
+    receiver: &Receiver<WorkerMessage>,
+) {
+    match evt {
+        // Regular drag-resizing and restoring a maximized window. The size is
+        // remembered so the next session reopens with the same restored size.
+        Event::OnResize if handle == ui.window.handle => {
+            let (width, height) = ui.window.size();
+            {
+                let mut state = state.borrow_mut();
+                state.normal_width = width as i32;
+                state.normal_height = height as i32;
+                state.maximized = false;
+            }
+            layout(ui, width as i32, height as i32);
+        }
+        // NWG reports maximizing as OnWindowMaximize rather than OnResize, so
+        // both must relayout the window or maximizing leaves the controls at
+        // their previous, smaller size.
+        Event::OnWindowMaximize if handle == ui.window.handle => {
+            state.borrow_mut().maximized = true;
+            let (width, height) = ui.window.size();
+            layout(ui, width as i32, height as i32);
+        }
+        Event::OnMinMaxInfo if handle == ui.window.handle => {
+            if let EventData::OnMinMaxInfo(info) = &evt_data {
+                info.set_min_size(MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT);
+            }
+        }
+        Event::OnFileDrop if handle == ui.window.handle => {
+            if let EventData::OnFileDrop(dropped) = &evt_data {
+                handle_file_drop(ui, state, &dropped.files());
+            }
+        }
+        Event::OnNotice => {
+            drain_messages(ui, state, receiver);
+        }
+        Event::OnButtonClick => {
+            if handle == ui.choose_button.handle {
+                choose_folder(ui, state);
+            } else if handle == ui.scan_button.handle {
+                start_scan(ui, state);
+            } else if handle == ui.cancel_button.handle {
+                cancel_scan(ui, state);
+            } else if handle == ui.html_button.handle {
+                export_report(ui, state, ReportKind::Html);
+            } else if handle == ui.csv_button.handle {
+                export_report(ui, state, ReportKind::Csv);
+            } else if handle == ui.open_button.handle {
+                open_folder(ui, state);
+            }
+        }
+        Event::OnWindowClose if handle == ui.window.handle => {
+            let state = state.borrow();
+            if let Some(cancel) = &state.cancel {
+                cancel.store(true, Ordering::Relaxed);
+            }
+
+            let settings = Settings {
+                last_folder: state.folder.clone(),
+                recursive: ui.recursive_check.check_state() == nwg::CheckBoxState::Checked,
+                window_width: state.normal_width,
+                window_height: state.normal_height,
+                maximized: state.maximized,
+                open_report_after_export: ui.auto_open_check.check_state()
+                    == nwg::CheckBoxState::Checked,
+            };
+            if let Err(err) = settings::save(&settings) {
+                eprintln!("Không lưu được thiết lập: {err}");
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Dropping a folder (or a PDF inside one) selects it and starts scanning.
+fn handle_file_drop(ui: &Ui, state: &Rc<RefCell<AppState>>, dropped: &[String]) {
+    if state.borrow().scanning {
+        ui.status_label
+            .set_text("Đang quét – hãy chờ hoàn tất trước khi thả thư mục mới.");
+        return;
+    }
+
+    let mut folder = None;
+    for item in dropped {
+        let path = PathBuf::from(item);
+        if path.is_dir() {
+            folder = Some(path);
+            break;
+        }
+        if path.is_file() {
+            if let Some(parent) = path.parent().filter(|parent| parent.is_dir()) {
+                folder = Some(parent.to_path_buf());
+                break;
+            }
+        }
+    }
+
+    let Some(folder) = folder else {
+        ui.status_label
+            .set_text("Không tìm thấy thư mục hợp lệ trong nội dung vừa thả.");
+        return;
+    };
+
+    select_folder(ui, state, folder);
+    start_scan(ui, state);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Folder selection and scanning                                             */
+/* ------------------------------------------------------------------------- */
+
+fn choose_folder(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    if state.borrow().scanning {
+        return;
+    }
+
+    let default_folder = state
+        .borrow()
+        .folder
+        .as_ref()
+        .filter(|folder| folder.is_dir())
+        .map(|folder| folder.display().to_string());
+
+    let mut builder = nwg::FileDialog::builder()
+        .title("Chọn thư mục chứa các tệp PDF")
+        .action(nwg::FileDialogAction::OpenDirectory);
+    if let Some(folder) = default_folder {
+        builder = builder.default_folder(folder);
+    }
+
+    let mut dialog = nwg::FileDialog::default();
+    if let Err(err) = builder.build(&mut dialog) {
+        nwg::modal_error_message(
+            ui.window.handle,
+            "DemPDF",
+            &format!("Không tạo được hộp thoại chọn thư mục: {err}"),
+        );
+        return;
+    }
+
+    if !dialog.run(Some(ui.window.handle)) {
+        return;
+    }
+
+    let selected = match dialog.get_selected_item() {
+        Ok(path) => PathBuf::from(path),
+        Err(err) => {
+            nwg::modal_error_message(
+                ui.window.handle,
+                "DemPDF",
+                &format!("Không đọc được thư mục đã chọn: {err}"),
+            );
+            return;
+        }
+    };
+
+    if !selected.is_dir() {
+        nwg::modal_error_message(
+            ui.window.handle,
+            "DemPDF",
+            "Đường dẫn đã chọn không phải là thư mục.",
+        );
+        return;
+    }
+
+    select_folder(ui, state, selected);
+}
+
+fn select_folder(ui: &Ui, state: &Rc<RefCell<AppState>>, selected: PathBuf) {
+    let display = selected.display().to_string();
+    ui.folder_input.set_text(&display);
+    ui.window
+        .set_text(&format!("DemPDF – {}", folder_display_name(&selected)));
+
+    clear_rows(ui, state);
+
+    clear_summary(ui);
+    ui.results_hint.set_text("Chưa quét");
+    ui.progress.set_range(0..1);
+    ui.progress.set_pos(0);
+    ui.progress.set_state(nwg::ProgressBarState::Normal);
+    ui.progress_label.set_text("Sẵn sàng quét thư mục đã chọn.");
+    ui.status_label
+        .set_text("Nhấn “Bắt đầu đếm” để quét thư mục này.");
+
+    ui.html_button.set_enabled(false);
+    ui.csv_button.set_enabled(false);
+    ui.open_button.set_enabled(true);
+
+    let mut state = state.borrow_mut();
+    state.folder = Some(selected);
+    state.last_report = None;
+    state.live_pages = 0;
+    state.live_size = 0;
+    state.live_ok = 0;
+    state.live_err = 0;
+    state.progress_total = 0;
+    state.progress_done = 0;
+}
+
+fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let (folder, already_scanning, sender) = {
+        let state = state.borrow();
+        (state.folder.clone(), state.scanning, state.sender.clone())
+    };
+
+    if already_scanning {
+        return;
+    }
+
+    let folder = match folder {
+        Some(folder) if folder.is_dir() => folder,
+        Some(_) => {
+            nwg::modal_error_message(
+                ui.window.handle,
+                "DemPDF",
+                "Thư mục đã chọn không còn tồn tại. Vui lòng chọn lại.",
+            );
+            return;
+        }
+        None => {
+            nwg::modal_info_message(
+                ui.window.handle,
+                "DemPDF",
+                "Vui lòng chọn một thư mục chứa tệp PDF trước khi bắt đầu.",
+            );
+            return;
+        }
+    };
+
+    let recursive = ui.recursive_check.check_state() == nwg::CheckBoxState::Checked;
+    let cancel = Arc::new(AtomicBool::new(false));
+
+    clear_rows(ui, state);
+    clear_summary(ui);
+
+    ui.results_hint.set_text("Đang quét…");
+    ui.progress.set_range(0..1);
+    ui.progress.set_pos(0);
+    ui.progress.set_state(nwg::ProgressBarState::Normal);
+    ui.progress_label.set_text("Đang tìm các tệp PDF…");
+    ui.status_label.set_text("Đang quét thư mục…");
+    set_scanning_ui(ui, true);
+
+    let scan_id = {
+        let mut state = state.borrow_mut();
+        state.scan_id += 1;
+        state.scanning = true;
+        state.cancel = Some(Arc::clone(&cancel));
+        state.last_report = None;
+        state.progress_total = 0;
+        state.progress_done = 0;
+        state.live_pages = 0;
+        state.live_size = 0;
+        state.live_ok = 0;
+        state.live_err = 0;
+        state.scan_id
+    };
+
+    let notice = ui.notice.sender();
+    let tx_updates = sender.clone();
+    let tx_final = sender;
+    let folder_for_thread = folder.clone();
+    let cancel_for_thread = Arc::clone(&cancel);
+
+    let spawn_result = std::thread::Builder::new()
+        .name("dempdf-scan".to_string())
+        .spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                scan_folder(
+                    &folder_for_thread,
+                    recursive,
+                    &cancel_for_thread,
+                    |update| {
+                        let _ = tx_updates.send(WorkerMessage::Update { scan_id, update });
+                        notice.notice();
+                    },
+                )
+            }));
+
+            let message = match result {
+                Ok(report) => WorkerMessage::Finished { scan_id, report },
+                Err(_) => WorkerMessage::Failed {
+                    scan_id,
+                    error: "Bộ quét gặp lỗi không mong muốn và đã dừng lại.".to_string(),
+                },
+            };
+            let _ = tx_final.send(message);
+            notice.notice();
+        });
+
+    match spawn_result {
+        Ok(worker) => {
+            state.borrow_mut().worker = Some(worker);
+        }
+        Err(err) => {
+            let mut state = state.borrow_mut();
+            state.scanning = false;
+            state.cancel = None;
+            drop(state);
+            set_scanning_ui(ui, false);
+            ui.progress_label
+                .set_text("Không bắt đầu được tiến trình quét.");
+            ui.status_label.set_text("Lỗi khi bắt đầu quét.");
+            ui.open_button.set_enabled(folder.is_dir());
+            nwg::modal_error_message(
+                ui.window.handle,
+                "DemPDF",
+                &format!("Không tạo được tiến trình quét: {err}"),
+            );
+        }
+    }
+}
+
+fn cancel_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let cancel = state.borrow().cancel.clone();
+    if let Some(cancel) = cancel {
+        cancel.store(true, Ordering::Relaxed);
+        ui.cancel_button.set_enabled(false);
+        ui.progress_label
+            .set_text("Đang hủy… vui lòng chờ tệp hiện tại xử lý xong.");
+        ui.status_label.set_text("Đang hủy quá trình quét…");
+    }
+}
+
+fn set_scanning_ui(ui: &Ui, scanning: bool) {
+    ui.choose_button.set_enabled(!scanning);
+    ui.recursive_check.set_enabled(!scanning);
+    ui.auto_open_check.set_enabled(!scanning);
+    ui.scan_button.set_enabled(!scanning);
+    ui.cancel_button.set_enabled(scanning);
+    ui.html_button.set_enabled(false);
+    ui.csv_button.set_enabled(false);
+    ui.open_button.set_enabled(false);
+}
+
+/* ------------------------------------------------------------------------- */
+/* Worker message processing                                                 */
+/* ------------------------------------------------------------------------- */
+
+fn drain_messages(ui: &Ui, state: &Rc<RefCell<AppState>>, receiver: &Receiver<WorkerMessage>) {
+    // Handle everything that queued up since the last wake-up in one batch so
+    // the ListView is redrawn once for many rows instead of once per file.
+    let messages: Vec<WorkerMessage> = receiver.try_iter().collect();
+    if messages.is_empty() {
+        return;
+    }
+
+    let has_rows = messages.iter().any(|message| {
+        matches!(
+            message,
+            WorkerMessage::Update {
+                update: ScanUpdate::FileScanned { .. },
+                ..
+            }
+        )
+    });
+    if has_rows {
+        ui.list.set_redraw(false);
+    }
+
+    for message in messages {
+        handle_message(ui, state, message);
+    }
+
+    if has_rows {
+        ui.list.set_redraw(true);
+        ui.list.invalidate();
+    }
+}
+
+fn handle_message(ui: &Ui, state: &Rc<RefCell<AppState>>, message: WorkerMessage) {
+    match message {
+        WorkerMessage::Update { scan_id, update } => {
+            handle_update(ui, state, scan_id, update);
+        }
+        WorkerMessage::Finished { scan_id, report } => {
+            finish_scan(ui, state, scan_id, report);
+        }
+        WorkerMessage::Failed { scan_id, error } => {
+            fail_scan(ui, state, scan_id, &error);
+        }
+    }
+}
+
+fn handle_update(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, update: ScanUpdate) {
+    if state.borrow().scan_id != scan_id {
+        return;
+    }
+
+    match update {
+        ScanUpdate::Discovered { total } => {
+            state.borrow_mut().progress_total = total;
+            ui.progress.set_range(0..total.max(1) as u32);
+            ui.progress.set_pos(0);
+
+            if total == 0 {
+                ui.progress_label
+                    .set_text("Không tìm thấy tệp PDF nào trong phạm vi đã chọn.");
+                ui.status_label
+                    .set_text("Không tìm thấy tệp PDF nào trong thư mục đã chọn.");
+            } else {
+                ui.progress_label.set_text(&format!(
+                    "Tìm thấy {} tệp PDF. Đang đếm…",
+                    format_number(total as u64)
+                ));
+            }
+        }
+        ScanUpdate::FileScanned { done, total, file } => {
+            let (pages, size, ok, err) = {
+                let mut state = state.borrow_mut();
+                if state.scan_id != scan_id {
+                    return;
+                }
+
+                if file.success() {
+                    state.live_ok += 1;
+                    state.live_pages += file.page_count.unwrap_or(0) as u64;
+                } else {
+                    state.live_err += 1;
+                }
+                state.live_size += file.size_bytes;
+                state.progress_done = done;
+                state.progress_total = total;
+
+                (
+                    state.live_pages,
+                    state.live_size,
+                    state.live_ok + state.live_err,
+                    state.live_err,
+                )
+            };
+
+            ui.progress.set_range(0..total.max(1) as u32);
+            ui.progress.set_pos(done as u32);
+            ui.progress_label
+                .set_text(&format!("Đang đếm: {done}/{total} tệp PDF…"));
+            ui.status_label.set_text(&format!(
+                "Đang xử lý: {}",
+                truncate(&file.relative_path, 96)
+            ));
+
+            insert_file_row(ui, state, done, &file);
+            set_summary_values(ui, pages, ok, err, size);
+        }
+    }
+}
+
+fn clear_rows(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let state = state.borrow();
+    state.row_styles.borrow_mut().clear();
+    state.row_paths.borrow_mut().clear();
+    drop(state);
+
+    ui.list.set_redraw(false);
+    ui.list.clear();
+    ui.list.set_redraw(true);
+    ui.list.invalidate();
+}
+
+/// Folder cell text: root files get a "GỐC" badge, nested files get an
+/// indented "CẤP n" badge followed by their relative folder path.
+fn folder_cell(file: &FileReport) -> String {
+    let depth = file.folder_depth();
+    if depth == 0 {
+        return "GỐC · thư mục đã chọn".to_string();
+    }
+
+    let indent = "   ".repeat(depth.saturating_sub(1));
+    let folder = file.relative_folder().unwrap_or_default();
+    format!("{indent}└─ CẤP {depth} · {folder}")
+}
+
+fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &FileReport) {
+    let pages = file
+        .page_count
+        .map(|pages| format_number(pages as u64))
+        .unwrap_or_else(|| "—".to_string());
+    let size = format_bytes(file.size_bytes);
+    let modified = format_system_time_short(file.modified);
+    let status = match &file.error {
+        Some(error) => format!("Lỗi – {}", truncate(error, 110)),
+        None => "OK".to_string(),
+    };
+
+    let row = [
+        index.to_string(),
+        folder_cell(file),
+        file.file_name(),
+        pages,
+        size,
+        modified,
+        status,
+    ];
+
+    {
+        let state = state.borrow();
+        state
+            .row_styles
+            .borrow_mut()
+            .push(RowStyle::from_file(file));
+        state.row_paths.borrow_mut().push(file.path.clone());
+    }
+    ui.list.insert_items_row(None, &row);
+}
+
+fn paint_rule(hwnd: winapi::shared::windef::HWND, rect: (i32, i32, i32, i32)) {
+    unsafe {
+        let mut paint: PAINTSTRUCT = std::mem::zeroed();
+        let hdc = BeginPaint(hwnd, &mut paint);
+
+        let (left, top, right, bottom) = rect;
+        if right > left && bottom > top {
+            let area = RECT {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            let brush = CreateSolidBrush(colorref(RULE_COLOR));
+            FillRect(hdc, &area, brush);
+            DeleteObject(brush as _);
+        }
+
+        EndPaint(hwnd, &paint);
+    }
+}
+
+/// Installs the raw window hooks that `native-windows-gui` does not expose:
+///
+/// - `WM_PAINT`: draws the thin header separator between the title and the
+///   controls (kept in sync with the window size by `layout`).
+/// - `WM_NOTIFY` / `NM_CUSTOMDRAW`: paints each result row according to its
+///   folder depth or error state (NWG only exposes list-wide colors).
+/// - `WM_NOTIFY` / `NM_DBLCLK`: opens the double-clicked PDF.
+/// - `WM_NOTIFY` / `NM_RCLICK`: shows the row context menu.
+fn install_window_hooks(
+    ui: &Ui,
+    row_styles: Rc<RefCell<Vec<RowStyle>>>,
+    row_paths: Rc<RefCell<Vec<PathBuf>>>,
+    rule_rect: Rc<Cell<(i32, i32, i32, i32)>>,
+) -> Result<nwg::RawEventHandler, String> {
+    let list_handle = ui
+        .list
+        .handle
+        .hwnd()
+        .ok_or_else(|| "Không lấy được handle của bảng kết quả.".to_string())?;
+    let owner = ui.window.handle;
+
+    nwg::bind_raw_event_handler(
+        &ui.window.handle,
+        0x10001,
+        move |hwnd, msg, _wparam, lparam| {
+            if msg == WM_PAINT {
+                paint_rule(hwnd, rule_rect.get());
+                return Some(0);
+            }
+
+            if msg != WM_NOTIFY || lparam == 0 {
+                return None;
+            }
+
+            unsafe {
+                let header = &*(lparam as *const NMHDR);
+                if header.hwndFrom != list_handle {
+                    return None;
+                }
+
+                match header.code {
+                    NM_CUSTOMDRAW => {
+                        let draw = &mut *(lparam as *mut NMLVCUSTOMDRAW);
+                        if draw.nmcd.dwDrawStage == CDDS_PREPAINT {
+                            return Some(CDRF_NOTIFYITEMDRAW);
+                        }
+
+                        if draw.nmcd.dwDrawStage == CDDS_ITEMPREPAINT {
+                            let index = draw.nmcd.dwItemSpec;
+
+                            // `uItemState` is unreliable in this themed report
+                            // view, so ask the ListView which rows are actually
+                            // selected and let Windows paint the normal
+                            // highlight for those.
+                            let state = SendMessageW(
+                                list_handle,
+                                LVM_GETITEMSTATE,
+                                index,
+                                LVIS_SELECTED as isize,
+                            );
+                            if state as u32 & LVIS_SELECTED != 0 {
+                                return Some(CDRF_DODEFAULT);
+                            }
+
+                            let styles = row_styles.borrow();
+                            let Some(style) = styles.get(index) else {
+                                return Some(CDRF_DODEFAULT);
+                            };
+
+                            let (background, ink) = style.colors();
+                            draw.clrText = colorref(ink);
+                            draw.clrTextBk = colorref(background);
+                            return Some(CDRF_NEWFONT);
+                        }
+                    }
+                    NM_DBLCLK => {
+                        let item = &*(lparam as *const NMITEMACTIVATE);
+                        if item.iItem >= 0 {
+                            let path = row_paths.borrow().get(item.iItem as usize).cloned();
+                            if let Some(path) = path {
+                                open_row_file(owner, &path);
+                                return Some(0);
+                            }
+                        }
+                    }
+                    NM_RCLICK => {
+                        let item = &*(lparam as *const NMITEMACTIVATE);
+                        if item.iItem >= 0 {
+                            let path = row_paths.borrow().get(item.iItem as usize).cloned();
+                            if let Some(path) = path {
+                                select_list_row(list_handle, item.iItem as usize);
+                                show_row_menu(owner, &path);
+                                return Some(0);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            None
+        },
+    )
+    .map_err(|err| format!("Không tạo được bộ vẽ tùy chỉnh cho cửa sổ: {err}"))
+}
+
+/// Binds F5 (scan the selected folder again) on the window and on every
+/// control that can hold keyboard focus. NWG has no accelerator table API, so
+/// the key is caught with a small subclass per control.
+fn install_shortcuts(ui: &Rc<Ui>, state: &Rc<RefCell<AppState>>) -> Vec<nwg::RawEventHandler> {
+    let handles = [
+        ui.window.handle,
+        ui.list.handle,
+        ui.scan_button.handle,
+        ui.cancel_button.handle,
+        ui.recursive_check.handle,
+        ui.auto_open_check.handle,
+        ui.folder_input.handle,
+        ui.choose_button.handle,
+        ui.open_button.handle,
+        ui.html_button.handle,
+        ui.csv_button.handle,
+    ];
+
+    let mut handlers = Vec::new();
+    for handle in handles {
+        let ui = Rc::clone(ui);
+        let state = Rc::clone(state);
+        let bound = nwg::bind_raw_event_handler(&handle, 0x10002, move |_hwnd, msg, wparam, _| {
+            if msg == WM_KEYDOWN && wparam == VK_F5 as usize {
+                start_scan(&ui, &state);
+                return Some(0);
+            }
+            None
+        });
+
+        match bound {
+            Ok(handler) => handlers.push(handler),
+            Err(err) => eprintln!("Không gắn được phím tắt F5: {err}"),
+        }
+    }
+    handlers
+}
+
+fn finish_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, report: ScanReport) {
+    {
+        let mut state = state.borrow_mut();
+        if state.scan_id != scan_id || !state.scanning {
+            return;
+        }
+        state.scanning = false;
+        state.cancel = None;
+        state.last_report = Some(report.clone());
+        state.progress_done = report.files.len();
+    }
+
+    join_worker(state);
+    set_scanning_ui(ui, false);
+    ui.scan_button.set_enabled(true);
+    ui.choose_button.set_enabled(true);
+    ui.recursive_check.set_enabled(true);
+    ui.html_button.set_enabled(true);
+    ui.csv_button.set_enabled(true);
+    ui.open_button.set_enabled(report.folder.is_dir());
+
+    let total = state.borrow().progress_total.max(report.files.len());
+    ui.progress.set_range(0..total.max(1) as u32);
+    ui.progress
+        .set_pos(report.files.len().min(u32::MAX as usize) as u32);
+    ui.progress.set_state(if report.cancelled {
+        nwg::ProgressBarState::Paused
+    } else {
+        nwg::ProgressBarState::Normal
+    });
+
+    show_report(ui, &report);
+
+    if report.pdf_count() == 0 {
+        ui.progress_label
+            .set_text("Không tìm thấy tệp PDF nào trong phạm vi đã chọn.");
+    } else if report.cancelled {
+        ui.progress_label.set_text(&format!(
+            "Đã hủy sau khi quét {}/{} tệp · {} thư mục.",
+            report.files.len(),
+            total,
+            format_number(report.folder_count() as u64)
+        ));
+    } else {
+        ui.progress_label.set_text(&format!(
+            "Đã quét xong {} tệp PDF · {} thư mục · {} trang.",
+            format_number(report.pdf_count() as u64),
+            format_number(report.folder_count() as u64),
+            format_number(report.total_pages())
+        ));
+    }
+
+    let warnings = if report.warnings.is_empty() {
+        String::new()
+    } else {
+        format!(" · {} cảnh báo", report.warnings.len())
+    };
+
+    if report.cancelled {
+        ui.status_label.set_text(&format!(
+            "Đã hủy: {} tệp · {} thư mục · {} trang{warnings}.",
+            format_number(report.pdf_count() as u64),
+            format_number(report.folder_count() as u64),
+            format_number(report.total_pages())
+        ));
+    } else {
+        ui.status_label.set_text(&format!(
+            "Hoàn tất: {} tệp PDF · {} thư mục · {} trang{warnings}.",
+            format_number(report.pdf_count() as u64),
+            format_number(report.folder_count() as u64),
+            format_number(report.total_pages())
+        ));
+    }
+}
+
+fn fail_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, error: &str) {
+    {
+        let mut state = state.borrow_mut();
+        if state.scan_id != scan_id || !state.scanning {
+            return;
+        }
+        state.scanning = false;
+        state.cancel = None;
+    }
+
+    join_worker(state);
+    set_scanning_ui(ui, false);
+    ui.scan_button.set_enabled(true);
+    ui.choose_button.set_enabled(true);
+    ui.recursive_check.set_enabled(true);
+    ui.open_button.set_enabled(
+        state
+            .borrow()
+            .folder
+            .as_ref()
+            .is_some_and(|path| path.is_dir()),
+    );
+    ui.progress.set_state(nwg::ProgressBarState::Error);
+    ui.progress_label.set_text("Quá trình quét dừng do lỗi.");
+    ui.status_label.set_text(&format!("Lỗi: {error}"));
+    nwg::modal_error_message(ui.window.handle, "DemPDF", error);
+}
+
+fn join_worker(state: &Rc<RefCell<AppState>>) {
+    let worker = state.borrow_mut().worker.take();
+    if let Some(worker) = worker {
+        let _ = worker.join();
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Summary labels                                                            */
+/* ------------------------------------------------------------------------- */
+
+fn set_summary_values(ui: &Ui, pages: u64, files: usize, errors: usize, size: u64) {
+    ui.pages_value.set_text(&format_number(pages));
+    ui.files_value.set_text(&format_number(files as u64));
+    ui.errors_value.set_text(&format_number(errors as u64));
+    ui.size_value.set_text(&format_bytes(size));
+}
+
+fn clear_summary(ui: &Ui) {
+    set_summary_values(ui, 0, 0, 0, 0);
+}
+
+fn show_report(ui: &Ui, report: &ScanReport) {
+    set_summary_values(
+        ui,
+        report.total_pages(),
+        report.pdf_count(),
+        report.error_count(),
+        report.total_size(),
+    );
+    ui.results_hint.set_text(&format!(
+        "{} tệp · {} thư mục · {} trang",
+        format_number(report.pdf_count() as u64),
+        format_number(report.folder_count() as u64),
+        format_number(report.total_pages())
+    ));
+}
+
+/* ------------------------------------------------------------------------- */
+/* Report export and folder opening                                          */
+/* ------------------------------------------------------------------------- */
+
+enum ReportKind {
+    Html,
+    Csv,
+}
+
+fn export_report(ui: &Ui, state: &Rc<RefCell<AppState>>, kind: ReportKind) {
+    let report = state.borrow().last_report.clone();
+    let report = match report {
+        Some(report) => report,
+        None => {
+            nwg::modal_info_message(
+                ui.window.handle,
+                "DemPDF",
+                "Hãy quét một thư mục trước khi xuất báo cáo.",
+            );
+            return;
+        }
+    };
+
+    let is_html = matches!(&kind, ReportKind::Html);
+    let result = match kind {
+        ReportKind::Html => write_html_report(&report),
+        ReportKind::Csv => write_csv_report(&report),
+    };
+
+    match result {
+        Ok(path) => {
+            let file_name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            ui.status_label
+                .set_text(&format!("Đã xuất báo cáo: {}", truncate(&file_name, 72)));
+
+            // Reports are written next to the scanned files; when that folder
+            // is read-only the report falls back to Documents\DemPDF.
+            let fell_back = path.parent() != Some(report.folder.as_path());
+            let fallback_note = if fell_back {
+                let folder = path
+                    .parent()
+                    .map(|folder| folder.display().to_string())
+                    .unwrap_or_default();
+                format!(
+                    "\n\nKhông ghi được vào thư mục đã quét nên báo cáo được lưu vào thư mục dự phòng:\n{folder}"
+                )
+            } else {
+                String::new()
+            };
+
+            let message = format!(
+                "Đã xuất báo cáo thành công:\n\n{}\n\nThư mục được quét:\n{}{fallback_note}",
+                path.display(),
+                report.folder.display()
+            );
+            nwg::modal_info_message(ui.window.handle, "DemPDF", &message);
+
+            if is_html && ui.auto_open_check.check_state() == nwg::CheckBoxState::Checked {
+                if let Err(error) = open_with_default_app(&path) {
+                    ui.status_label.set_text(&format!(
+                        "Đã xuất báo cáo nhưng không mở được HTML: {error}"
+                    ));
+                }
+            }
+        }
+        Err(err) => {
+            let message = format!(
+                "Không ghi được tệp báo cáo vào thư mục:\n{}\n\nLỗi: {err}",
+                report.folder.display()
+            );
+            nwg::modal_error_message(ui.window.handle, "DemPDF", &message);
+            ui.status_label.set_text("Không xuất được báo cáo.");
+        }
+    }
+}
+
+fn open_folder(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let folder = {
+        let state = state.borrow();
+        state
+            .last_report
+            .as_ref()
+            .map(|report| report.folder.clone())
+            .or_else(|| state.folder.clone())
+    };
+
+    let folder = match folder {
+        Some(folder) if folder.is_dir() => folder,
+        _ => {
+            nwg::modal_error_message(
+                ui.window.handle,
+                "DemPDF",
+                "Thư mục không còn tồn tại trên máy.",
+            );
+            return;
+        }
+    };
+
+    if let Err(err) = std::process::Command::new("explorer.exe")
+        .arg(&folder)
+        .spawn()
+    {
+        nwg::modal_error_message(
+            ui.window.handle,
+            "DemPDF",
+            &format!("Không mở được thư mục:\n{err}"),
+        );
+    }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Entry point                                                               */
+/* ------------------------------------------------------------------------- */
+
+pub fn run(initial_folder: Option<PathBuf>) {
+    // Make the window crisp on displays scaled above 100%. This must happen
+    // before any window or font is created.
+    #[allow(deprecated)]
+    unsafe {
+        nwg::set_dpi_awareness();
+    }
+
+    if let Err(err) = nwg::init() {
+        eprintln!("Không khởi tạo được giao diện Windows: {err}");
+        return;
+    }
+
+    let mut base_font = nwg::Font::default();
+    if let Err(err) = nwg::Font::builder()
+        .family("Segoe UI")
+        .size(10)
+        .weight(400)
+        .build(&mut base_font)
+    {
+        eprintln!("Không tạo được font giao diện: {err}");
+        return;
+    }
+    let previous_font = nwg::Font::set_global_default(Some(base_font));
+
+    let fonts = match build_fonts() {
+        Ok(fonts) => fonts,
+        Err(err) => {
+            eprintln!("{err}");
+            nwg::Font::set_global_default(previous_font);
+            return;
+        }
+    };
+
+    let saved_settings = settings::load();
+    let ui = match build_ui(&fonts, &saved_settings) {
+        Ok(ui) => ui,
+        Err(err) => {
+            eprintln!("{err}");
+            nwg::Font::set_global_default(previous_font);
+            return;
+        }
+    };
+
+    let (sender, receiver) = mpsc::channel();
+    let state = Rc::new(RefCell::new(AppState::new(sender, &saved_settings)));
+    let ui = Rc::new(ui);
+
+    // A folder passed on the command line wins over the remembered folder.
+    if let Some(folder) = initial_folder {
+        if folder.is_dir() {
+            select_folder(&ui, &state, folder);
+        }
+    } else if let Some(folder) = saved_settings
+        .last_folder
+        .as_ref()
+        .filter(|folder| folder.is_dir())
+    {
+        select_folder(&ui, &state, folder.clone());
+    }
+
+    let handler = {
+        let ui = Rc::clone(&ui);
+        let state = Rc::clone(&state);
+        let window_handle = ui.window.handle;
+        nwg::full_bind_event_handler(&window_handle, move |evt, evt_data, handle| {
+            handle_event(evt, evt_data, handle, &ui, &state, &receiver);
+        })
+    };
+
+    // Install these last so the raw subclasses run before NWG's event handler.
+    let row_styles = Rc::clone(&state.borrow().row_styles);
+    let row_paths = Rc::clone(&state.borrow().row_paths);
+    let rule_rect = Rc::clone(&ui.rule_rect);
+    let paint_handler = match install_window_hooks(&ui, row_styles, row_paths, rule_rect) {
+        Ok(handler) => Some(handler),
+        Err(err) => {
+            eprintln!("{err}");
+            None
+        }
+    };
+    let shortcut_handlers = install_shortcuts(&ui, &state);
+
+    if saved_settings.maximized {
+        ui.window.maximize();
+    }
+
+    ui.scan_button.set_focus();
+    nwg::dispatch_thread_events();
+    nwg::unbind_event_handler(&handler);
+    if let Some(handler) = &paint_handler {
+        let _ = nwg::unbind_raw_event_handler(handler);
+    }
+    for handler in &shortcut_handlers {
+        let _ = nwg::unbind_raw_event_handler(handler);
+    }
+
+    drop(shortcut_handlers);
+    drop(handler);
+    drop(ui);
+    // `fonts` is dropped after `ui` at the end of the scope, so the control
+    // handles are released before the fonts they reference.
+    nwg::Font::set_global_default(previous_font);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    fn file(relative_path: &str, error: Option<&str>) -> FileReport {
+        FileReport {
+            path: PathBuf::from(relative_path),
+            relative_path: relative_path.to_string(),
+            page_count: error.is_none().then_some(1),
+            size_bytes: 10,
+            modified: Some(SystemTime::now()),
+            error: error.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn folder_cells_show_level_and_hierarchy_indentation() {
+        assert_eq!(
+            folder_cell(&file("root.pdf", None)),
+            "GỐC · thư mục đã chọn"
+        );
+        assert_eq!(folder_cell(&file(r"A\one.pdf", None)), "└─ CẤP 1 · A");
+        assert_eq!(
+            folder_cell(&file(r"A\B\two.pdf", None)),
+            "   └─ CẤP 2 · A\\B"
+        );
+    }
+
+    #[test]
+    fn row_colors_distinguish_levels_and_errors() {
+        let root = RowStyle::from_file(&file("root.pdf", None));
+        let level1 = RowStyle::from_file(&file(r"A\one.pdf", None));
+        let level2 = RowStyle::from_file(&file(r"A\B\two.pdf", None));
+        let deep = RowStyle::from_file(&file(r"A\B\C\three.pdf", None));
+        let error = RowStyle::from_file(&file(r"A\B\broken.pdf", Some("hỏng")));
+
+        let colors = [root, level1, level2, deep, error].map(RowStyle::colors);
+        for (index, color) in colors.iter().enumerate() {
+            assert!(
+                !colors[..index].contains(color),
+                "row color {index} is not unique"
+            );
+        }
+        assert_eq!(error.colors(), (ERROR_BG, ERROR_INK));
+    }
+}
