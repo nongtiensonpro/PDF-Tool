@@ -351,7 +351,7 @@ fn split_fields(line: &str) -> Vec<String> {
     fields
 }
 
-fn field_value<'a>(field: &'a str) -> Option<(&'a str, &'a str)> {
+fn field_value(field: &str) -> Option<(&str, &str)> {
     let mut in_string = false;
     let mut escaped = false;
     for (index, ch) in field.char_indices() {

@@ -351,11 +351,13 @@ where
         // every worker has finished.
         drop(sender);
 
-        let mut done = 0;
-        for (index, file) in receiver {
+        for (done, (index, file)) in receiver.into_iter().enumerate() {
             slots[index] = Some(file.clone());
-            done += 1;
-            progress(ScanUpdate::FileScanned { done, total, file });
+            progress(ScanUpdate::FileScanned {
+                done: done + 1,
+                total,
+                file,
+            });
         }
     });
 
@@ -991,7 +993,7 @@ mod tests {
         assert!(!a4.mixed_sizes);
         assert_eq!(a4.rotated_pages, 0);
         assert_eq!(a4.page_size_label(), "A4");
-        let expected_a4 = 2.0 * 595.0 as f64 * 842.0 as f64 / A4_AREA_PT2;
+        let expected_a4 = 2.0 * 595.0 * 842.0 / A4_AREA_PT2;
         assert!((a4.a4_pages.unwrap() - expected_a4).abs() < 0.01);
 
         let letter = by_name("letter.pdf");

@@ -130,7 +130,7 @@ pub fn html_report(report: &ScanReport) -> String {
         format_number(report.pdf_count() as u64),
         format_number(report.folder_count() as u64),
         format_number(report.total_pages()),
-        format!("{:.1}", report.total_a4_pages())
+        format_a4(report.total_a4_pages())
     );
 
     let mut warnings = String::new();
@@ -724,7 +724,7 @@ fn folder_groups(report: &ScanReport) -> Vec<(Option<String>, Vec<&FileReport>)>
     if let Some(root_rows) = groups.remove(&None) {
         ordered.push((None, root_rows));
     }
-    ordered.extend(groups.into_iter());
+    ordered.extend(groups);
     ordered
 }
 
@@ -827,7 +827,7 @@ pub fn json_report(report: &ScanReport) -> String {
         // Inline helpers always append ", "; drop the trailing one so the
         // object stays valid JSON.
         out.truncate(out.len().saturating_sub(2));
-        out.push_str("}");
+        out.push('}');
     }
     out.push_str("\n  ]\n}\n");
     out
