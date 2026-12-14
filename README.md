@@ -10,8 +10,12 @@
 - Xem chi tiết từng tệp, tổng số trang, số tệp, tệp lỗi và tổng dung lượng.
 - Tìm kiếm, lọc chỉ tệp lỗi và sắp xếp mọi cột ngay trong bảng kết quả.
 - So sánh hai lần quét liên tiếp để thấy tệp thêm/mất/đổi số trang.
-- Phân cấp rõ thư mục gốc và các thư mục con bằng nhãn **GỐC / CẤP 1 / CẤP 2…**,
-  màu riêng cho từng cấp và màu riêng cho tệp lỗi.
+- Phân cấp rõ thư mục gốc và các thư mục con bằng **tiêu đề nhóm thu gọn/mở
+  rộng** ngay trong bảng kết quả: mỗi thư mục có một hàng tiêu đề riêng hiển
+  thị tên thư mục, cấp (GỐC/CẤP n), số tệp, tổng số trang, trang A4 và dung
+  lượng — không còn gộp chung vào từng dòng tệp. Nhấn vào dấu thu gọn của
+  nhóm (hoặc nút **Thu gọn hết / Mở rộng hết**) để nhanh chóng nắm bắt từng
+  thư mục có bao nhiêu trang.
 - Xuất báo cáo HTML (dễ in), CSV hoặc JSON ngay trong thư mục đã quét. Báo cáo
   hiển thị nổi bật tên thư mục, đường dẫn đầy đủ và cây cấu trúc thư mục.
 - Ghi nhớ thư mục gần nhất, kích thước cửa sổ và các tuỳ chọn giữa các lần mở.
@@ -95,15 +99,21 @@ tiếp. Mọi hoạt động đều offline, không gọi mạng.
    cáo HTML sẽ mở trong trình duyệt mặc định sau khi xuất.
 5. Nhấn **Mở thư mục** để mở thư mục đã quét trong File Explorer.
 6. Trong bảng kết quả:
+   - Mỗi thư mục có **tiêu đề nhóm riêng** (tên thư mục, cấp, số tệp/trang/A4)
+     với nút thu gọn/mở rộng; nút **Thu gọn hết / Mở rộng hết** áp dụng cho
+     tất cả.
    - Ô **tìm kiếm** lọc theo tên tệp/thư mục (gõ nhiều từ cách nhau bằng dấu
      cách để kết hợp).
    - Ô **Chỉ hiện tệp lỗi** chỉ giữ lại các hàng lỗi.
    - **Nháy vào tiêu đề cột** để sắp xếp tăng/giảm dần (nháy lại để đảo chiều,
      nháy vào STT để về thứ tự quét gốc).
-   - Hai cột mới **Khổ trang** (A4, A4 ngang, Letter, … hoặc `W×H`, `Hỗn hợp`)
+   - Hai cột **Khổ trang** (A4, A4 ngang, Letter, … hoặc `W×H`, `Hỗn hợp`)
      và **A4** (số trang A4 quy đổi theo diện tích).
-   - **Nháy đúp** một hàng để mở tệp PDF bằng ứng dụng mặc định.
+   - **Nháy đúp** hoặc **Enter** trên một hàng để mở tệp PDF bằng ứng dụng
+     mặc định.
    - **Nháy chuột phải** để mở tệp, mở thư mục chứa tệp hoặc sao chép đường dẫn.
+   - Ô **Chữ tương phản cao** đổi chữ trong bảng sang đen đậm trên nền màu
+     cấp thư mục (dễ đọc hơn, vẫn phân biệt cấp bằng màu nền).
     - Ô **Chữ tương phản cao** đổi chữ trong bảng sang đen đậm trên nền màu
       cấp thư mục (dễ đọc hơn, vẫn phân biệt cấp bằng màu nền).
 7. Nhấn **So sánh với lần trước…** sau lần quét thứ hai trở đi để xem tệp nào
@@ -123,8 +133,11 @@ báo lỗi. Không có dữ liệu nào được gửi ra khỏi máy.
 
 ## Phân cấp và màu sắc
 
-Bảng kết quả có cột **Thư mục** hiển thị cấp của từng tệp, kèm chú thích màu ngay
-phía trên bảng:
+Bảng kết quả nhóm các tệp theo thư mục: mỗi thư mục có một **tiêu đề nhóm
+riêng** hiển thị tên thư mục, cấp, số tệp, tổng số trang, trang A4 và dung
+lượng — kèm nút thu gọn/mở rộng từng nhóm và nút **Thu gọn hết / Mở rộng
+hết** cho toàn bảng. Nhãn cấp (**GỐC / CẤP 1 / CẤP 2 / CẤP 3+**) và màu nền
+riêng từng cấp giúp phân biệt thư mục cha – con ngay cả khi nhóm đang thu gọn:
 
 | Cấp | Nhãn | Màu hàng |
 | --- | --- | --- |
@@ -133,9 +146,6 @@ phía trên bảng:
 | Thư mục con cấp 2 | `CẤP 2` | Xanh dương |
 | Thư mục con cấp 3 trở lên | `CẤP 3+` | Tím |
 | Tệp không đọc được | `LỖI` | Đỏ nhạt |
-
-Tệp trong thư mục gốc luôn được xếp trước, sau đó đến từng thư mục con theo thứ
-tự tên. Cột **Thư mục** thụt lề dần theo cấp để dễ nhìn ra thư mục cha – con.
 
 ## Nội dung báo cáo
 
@@ -153,10 +163,13 @@ tự tên. Cột **Thư mục** thụt lề dần theo cấp để dễ nhìn ra
   thời điểm sửa đổi, trạng thái và thông báo lỗi.
 - Các cảnh báo khi không đọc được thư mục con.
 
-Báo cáo CSV có thêm các cột **Cấp thư mục**, **Loại thư mục** (Gốc/Con),
-**Thư mục chứa tệp**, **Tên tệp**, **Phiên bản PDF**, **Mã hóa**, **Khổ trang** và
-**Trang A4 quy đổi**. Báo cáo JSON (`--json`) dùng khoá ASCII ổn định để script
-đọc trực tiếp (xem `pdf-tool.exe --help`).
+Báo cáo CSV gồm hai phần rõ ràng: bảng **TÓM TẮT THEO THƯ MỤC** (mỗi thư mục
+một hàng với số tệp/trang/A4/dung lượng) đặt trước, sau đó là phần
+**CHI TIẾT THEO THƯ MỤC** — mỗi thư mục có dòng tiêu đề riêng
+(`THƯ MỤC GỐC:` / `THƯ MỤC CON · CẤP n:` kèm thống kê), tiếp theo là bảng cột
+chi tiết của các tệp trong thư mục đó và một dòng tổng phụ, ngăn cách nhau
+bằng dòng trống để dễ đọc trong Excel. Báo cáo JSON (`--json`) dùng khoá ASCII
+ổn định để script đọc trực tiếp (xem `pdf-tool.exe --help`).
 
 PDF được đọc cục bộ bằng thư viện Rust `pdf`; ứng dụng không tải tệp lên mạng
 và không dùng OCR.

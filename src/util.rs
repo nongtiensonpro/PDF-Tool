@@ -48,6 +48,13 @@ pub fn format_datetime(datetime: &DateTime<Local>) -> String {
     datetime.format("%d/%m/%Y %H:%M:%S").to_string()
 }
 
+/// Formats an A4-equivalent page count with one decimal, normalizing
+/// negative zero (which can appear when summing an empty set).
+pub fn format_a4(pages: f64) -> String {
+    let pages = if pages == 0.0 { 0.0 } else { pages };
+    format!("{pages:.1}")
+}
+
 /// Cuts text to at most `max_chars` characters and appends an ellipsis when needed.
 pub fn truncate(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
@@ -69,6 +76,15 @@ mod tests {
         assert_eq!(format_number(999), "999");
         assert_eq!(format_number(1000), "1.000");
         assert_eq!(format_number(1234567), "1.234.567");
+    }
+
+    #[test]
+    fn a4_values_never_show_negative_zero() {
+        assert_eq!(format_a4(0.0), "0.0");
+        assert_eq!(format_a4(-0.0), "0.0");
+        assert_eq!(format_a4(2.04), "2.0");
+        assert_eq!(format_a4(2.06), "2.1");
+        assert_eq!(format_a4(12.0), "12.0");
     }
 
     #[test]

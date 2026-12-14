@@ -221,6 +221,46 @@ public static class E2E {
         return (IntPtr)((y << 16) | (x & 0xFFFF));
     }
 
+    // Selects exactly one ListView row (used before pressing Enter).
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct LVITEMW {
+        public uint mask;
+        public int iItem;
+        public int iSubItem;
+        public uint state;
+        public uint stateMask;
+        public IntPtr pszText;
+        public int cchTextMax;
+        public int iImage;
+        public IntPtr lParam;
+        public int iIndent;
+        public int iGroupId;
+        public uint cColumns;
+        public IntPtr puColumns;
+        public IntPtr piColFmt;
+        public int iGroup;
+    }
+
+    public static void SelectRow(IntPtr list, int row) {
+        LVITEMW clear = new LVITEMW();
+        clear.stateMask = 0x0002 | 0x0001; // LVIS_SELECTED | LVIS_FOCUSED
+        clear.state = 0;
+        IntPtr mem = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(LVITEMW)));
+        try {
+            Marshal.StructureToPtr(clear, mem, false);
+            SendMessage(list, 0x1000 + 43, (IntPtr)(-1), mem);
+            LVITEMW set = new LVITEMW();
+            set.stateMask = 0x0002 | 0x0001;
+            set.state = 0x0002 | 0x0001;
+            Marshal.StructureToPtr(set, mem, false);
+            SendMessage(list, 0x1000 + 43, (IntPtr)row, mem);
+        } finally {
+            Marshal.FreeHGlobal(mem);
+        }
+    }
+
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hWnd, ref POINT point);
+
     public static IntPtr MakeDrop(string path) {
         byte[] name = Encoding.Unicode.GetBytes(path + "\0");
         int headerSize = 20;
@@ -397,6 +437,22 @@ try {
     Start-Sleep -Milliseconds 800
     Write-Output 'PASS sort: clicking a column header reorders rows'
 
+    # Collapse all: group headers stay, every file row disappears, leaving
+    # the single "collapsed" placeholder row.
+    $collapseButton = [E2E]::Find($window, 'Button', 'Thu gọn')
+    if ($collapseButton -eq [IntPtr]::Zero) { throw 'Collapse-all button was not found.' }
+    [void][E2E]::PostMessage($collapseButton, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 800
+    $collapsed = [E2E]::SendMessage($list, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero).ToInt64()
+    if ($collapsed -ne 1) { throw "Collapse-all failed: expected 1 placeholder row, got $collapsed" }
+    $expandButton = [E2E]::Find($window, 'Button', 'Mở rộng')
+    if ($expandButton -eq [IntPtr]::Zero) { throw 'Expand-all button did not appear.' }
+    Write-Output 'PASS collapse: all groups collapse, rows hidden'
+    [void][E2E]::PostMessage($expandButton, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 800
+    Wait-Rows $list 6
+    Write-Output 'PASS expand: all groups expand again'
+
     # Compare with previous scan (F5 created a second scan of the same folder).
     $compareButton = [E2E]::Find($window, 'Button', 'So sánh')
     if ($compareButton -eq [IntPtr]::Zero) { throw 'Compare button was not found.' }
@@ -481,8 +537,9 @@ try {
 
     $listRect = New-Object 'E2E+RECT'
     [void][E2E]::GetWindowRect($list3, [ref]$listRect)
-    # y = 38 relative to the ListView is inside the first row (below the header).
-    $pt = [E2E]::MakeLParam(120, 38)
+    # Right-click the middle of the first data row. With one folder group
+    # above it: list header (~25px) + group header (~30px) + half a row.
+    $pt = [E2E]::MakeLParam(120, 65)
     [void][E2E]::PostMessage($list3, 0x0204, [IntPtr]2, $pt)
     [void][E2E]::PostMessage($list3, 0x0205, [IntPtr]0, $pt)
     Start-Sleep -Milliseconds 600
@@ -498,24 +555,51 @@ try {
     }
     Write-Output "PASS context menu: copied $([System.IO.Path]::GetFileName($copied))"
 
-    # Delete the copied file and double-click the same row: the app must report
-    # an error instead of launching anything.
+    # Delete the copied file, move to its row with the keyboard (pixel
+    # coordinates are unreliable now that rows sit under collapsible group
+    # headers), then press Enter to open it: the app must report an error
+    # instead of launching anything. The copied file was row 0, so Home
+    # (without Down) lands on it.
     Remove-Item -LiteralPath $copied -Force
-    $previous = New-Object 'E2E+POINT'
-    [E2E]::DoubleClickAt($listRect.Left + 120, $listRect.Top + 38, [ref]$previous)
+    $fgOk = $false
+    for ($i = 0; $i -lt 10; $i++) {
+        if ([E2E]::ForceForeground($window3)) { $fgOk = $true; break }
+        Start-Sleep -Milliseconds 200
+    }
+    if (-not $fgOk) { throw 'Could not bring the app to the foreground (Enter test).' }
+    Start-Sleep -Milliseconds 300
+    $listCenter = New-Object 'E2E+RECT'
+    [void][E2E]::GetWindowRect($list3, [ref]$listCenter)
+    [E2E]::ClickAt($listCenter.Left + 120, $listCenter.Top + 150)
+    Start-Sleep -Milliseconds 400
+    [void][E2E]::ForceForeground($window3)
+    Start-Sleep -Milliseconds 300
+    [E2E]::Key(0x24)
+    # Home travels through the real input queue while SendMessage below cuts
+    # in line, so wait until row 0 is actually selected first.
+    $selOk = $false
+    for ($i = 0; $i -lt 40; $i++) {
+        if ([E2E]::SendMessage($list3, 0x102C, [IntPtr]0, [IntPtr]2).ToInt64() -ne 0) { $selOk = $true; break }
+        Start-Sleep -Milliseconds 150
+    }
+    if (-not $selOk) { throw 'Home key did not select the first row.' }
+    # Enter opens the first row (Home selected it); that file was just
+    # deleted above, so the app must report an error instead of launching
+    # anything. Delivered synchronously like the F5 rescan.
+    [void][E2E]::SendMessage($list3, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
     $dialog = [IntPtr]::Zero
     for ($i = 0; $i -lt 40; $i++) {
         $dialog = [E2E]::FindWindow('#32770', 'PDF Tool')
         if ($dialog -ne [IntPtr]::Zero) { break }
         Start-Sleep -Milliseconds 150
     }
-    [void][E2E]::SetCursorPos($previous.X, $previous.Y)
-    if ($dialog -eq [IntPtr]::Zero) { throw 'Double-click did not try to open the file.' }
+    if ($dialog -eq [IntPtr]::Zero) { throw 'Enter did not try to open the file.' }
     $dialogText = [E2E]::DialogText($dialog)
     [void][E2E]::PostMessage($dialog, 0x0111, [IntPtr]1, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 400
-    if ($dialogText -notmatch 'Không mở được tệp') { throw "Unexpected double-click dialog: $dialogText" }
-    Write-Output 'PASS double-click: missing file reports an error instead of crashing'
+    if ($dialogText -notmatch 'Không mở được tệp') { throw "Unexpected open dialog: $dialogText" }
+    Write-Output 'PASS Enter key: missing file reports an error instead of crashing'
     Close-App $p3 $window3
 
     # ---------- 4. Headless CLI: --scan with JSON output ----------

@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+﻿use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
@@ -14,24 +14,29 @@ use nwg::{Event, EventData};
 use winapi::shared::windef::{HWND, RECT};
 use winapi::um::commctrl::{
     CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NEWFONT, CDRF_NOTIFYITEMDRAW,
-    LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_GETITEMSTATE, LVM_SETITEMSTATE, NMITEMACTIVATE,
-    NMLVCUSTOMDRAW, NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK,
+    LVIF_GROUPID, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_ENABLEGROUPVIEW, LVM_GETITEMSTATE,
+    LVM_GETNEXTITEM, LVM_INSERTGROUP, LVM_REMOVEALLGROUPS, LVM_SETITEMSTATE,
+    LVM_SETITEMW, LVNI_SELECTED, LVGF_GROUPID, LVGF_HEADER, LVGROUP,
+    NMLVCUSTOMDRAW, NMITEMACTIVATE, NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK,
 };
 use winapi::um::shellapi::ShellExecuteW;
 use winapi::um::winbase::{GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use winapi::um::wingdi::{CreateSolidBrush, DeleteObject};
 use winapi::um::winuser::{
     AppendMenuW, BeginPaint, CloseClipboard, CreatePopupMenu, DestroyMenu, EmptyClipboard,
-    EndPaint, FillRect, GetCursorPos, GetSystemMetrics, OpenClipboard, PostMessageW, SendMessageW,
-    SetClipboardData, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu, CF_UNICODETEXT,
-    MF_SEPARATOR, MF_STRING, NMHDR, PAINTSTRUCT, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNORMAL,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, VK_F5, WM_KEYDOWN, WM_NOTIFY, WM_NULL, WM_PAINT,
+    EndPaint, FillRect, GetCursorPos, GetFocus, GetSystemMetrics, OpenClipboard, PostMessageW,
+    SendMessageW, SetClipboardData, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu,
+    CF_UNICODETEXT, MF_SEPARATOR, MF_STRING, NMHDR, PAINTSTRUCT, SM_CXSCREEN, SM_CYSCREEN,
+    SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, VK_F5, VK_RETURN, WM_KEYDOWN, WM_NOTIFY,
+    WM_NULL, WM_PAINT,
 };
 
 use pdf_tool::report::{write_csv_report, write_html_report, VERSION};
 use pdf_tool::scan::{folder_display_name, scan_folder, FileReport, ScanReport, ScanUpdate};
 use pdf_tool::settings::{self, Settings, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
-use pdf_tool::util::{format_bytes, format_number, format_system_time_short, truncate};
+use pdf_tool::util::{
+    format_a4, format_bytes, format_number, format_system_time_short, truncate,
+};
 
 const WINDOW_TITLE: &str = "PDF Tool – Đếm số trang PDF";
 const MARGIN: i32 = 20;
@@ -199,6 +204,30 @@ fn copy_to_clipboard(text: &str) -> bool {
     }
 }
 
+/// Opens the currently selected row, if any. Used by the Enter key and
+/// shared with double-click behaviour.
+fn open_selected_row(owner: nwg::ControlHandle, state: &Rc<RefCell<AppState>>, list_handle: HWND) {
+    let index = unsafe {
+        SendMessageW(
+            list_handle,
+            LVM_GETNEXTITEM,
+            (-1isize) as usize,
+            LVNI_SELECTED as isize,
+        )
+    };
+    if index < 0 {
+        return;
+    }
+    let path = state
+        .borrow()
+        .row_paths
+        .borrow()
+        .get(index as usize)
+        .cloned();
+    if let Some(path) = path {
+        open_row_file(owner, &path);
+    }
+}
 /// Shows the context menu for a result row and performs the chosen action.
 fn show_row_menu(owner: nwg::ControlHandle, path: &Path) {
     let Some(hwnd) = owner.hwnd() else {
@@ -293,6 +322,127 @@ unsafe fn select_list_row(list_handle: HWND, index: usize) {
 }
 
 /* ------------------------------------------------------------------------- */
+/* ListView folder groups (native collapsible headers)                       */
+/* ------------------------------------------------------------------------- */
+
+/// Key identifying one folder group: `None` is the scanned root folder.
+fn folder_key(file: &FileReport) -> Option<String> {
+    file.relative_folder()
+}
+
+/// Short level badge shown in the folder column. The full folder name now
+/// lives in the group header instead of being repeated on every row.
+fn folder_cell(file: &FileReport) -> String {
+    match file.folder_depth() {
+        0 => "GỐC".to_string(),
+        depth => format!("CẤP {depth}"),
+    }
+}
+
+/// Header text for a folder group: folder name plus its visible totals on
+/// one line. (The native subtitle line is unreliable across DPIs, so the
+/// totals live in the header itself.)
+fn group_title(folder: &Option<String>, folder_name: &str, files: &[&FileReport]) -> String {
+    let name = match folder {
+        None => folder_name.to_string(),
+        Some(path) => {
+            let leaf = path.rsplit('\\').next().unwrap_or(path);
+            let depth = path.split('\\').filter(|part| !part.is_empty()).count();
+            format!("{}└─ {leaf}", "   ".repeat(depth.saturating_sub(1)))
+        }
+    };
+    format!("{name}  —  {}", group_stats(folder, files))
+}
+
+/// `GỐC · 2 tệp · 3 trang · 3.0 A4 · 753 B` summary used in group headers.
+fn group_stats(folder: &Option<String>, files: &[&FileReport]) -> String {
+    let depth = folder
+        .as_deref()
+        .map(|path| path.split('\\').filter(|part| !part.is_empty()).count())
+        .unwrap_or(0);
+    let level = if depth == 0 {
+        "GỐC".to_string()
+    } else {
+        format!("CẤP {depth}")
+    };
+    let pages: u64 = files.iter().map(|file| file.page_count.unwrap_or(0) as u64).sum();
+    let a4: f64 = files.iter().filter_map(|file| file.a4_pages).sum();
+    let size: u64 = files.iter().map(|file| file.size_bytes).sum();
+    let full_path = match folder {
+        // Skip the full path when it merely repeats the leaf folder name.
+        Some(path)
+            if path
+                .rsplit('\\')
+                .next()
+                .is_some_and(|leaf| path == leaf) =>
+        {
+            String::new()
+        }
+        Some(path) => format!(" · {}", path.replace('\\', " / ")),
+        None => String::new(),
+    };
+    format!(
+        "{level}{full_path} · {} tệp · {} trang · {} A4 · {}",
+        format_number(files.len() as u64),
+        format_number(pages),
+        format_a4(a4),
+        format_bytes(size)
+    )
+}
+
+fn enable_group_view(list_handle: HWND) {
+    unsafe {
+        SendMessageW(list_handle, LVM_ENABLEGROUPVIEW, 1, 0);
+    }
+}
+
+fn clear_groups(list_handle: HWND) {
+    unsafe {
+        SendMessageW(list_handle, LVM_REMOVEALLGROUPS, 0, 0);
+    }
+}
+
+fn insert_folder_group(list_handle: HWND, group_id: i32, title: &str) -> bool {
+    // NOTE: collapsing is implemented by the app itself (rows of collapsed
+    // folders are simply not inserted; see rebuild_folder_groups) because
+    // LVM_SETGROUPINFO state changes are unreliable here. The header always
+    // shows the folder totals so a collapsed group still informs at a glance.
+    // Group headers therefore do not carry the native collapse chevron.
+    let mut title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+
+    unsafe {
+        let mut group: LVGROUP = zeroed();
+        group.cbSize = size_of::<LVGROUP>() as u32;
+        group.mask = LVGF_HEADER | LVGF_GROUPID;
+        group.pszHeader = title_wide.as_mut_ptr();
+        group.cchHeader = title_wide.len() as i32;
+        group.iGroupId = group_id;
+
+        SendMessageW(
+            list_handle,
+            LVM_INSERTGROUP,
+            group_id as usize,
+            &group as *const LVGROUP as isize,
+        ) != -1
+    }
+}
+
+fn set_row_group(list_handle: HWND, row: usize, group_id: i32) {
+    unsafe {
+        let mut item: LVITEMW = zeroed();
+        item.mask = LVIF_GROUPID;
+        item.iItem = row as i32;
+        item.iGroupId = group_id;
+        SendMessageW(
+            list_handle,
+            LVM_SETITEMW,
+            0,
+            &item as *const LVITEMW as isize,
+        );
+    }
+}
+
+/* ------------------------------------------------------------------------- */
 /* Fonts                                                                     */
 /* ------------------------------------------------------------------------- */
 
@@ -358,6 +508,7 @@ struct Ui {
     search_input: nwg::TextInput,
     errors_only_check: nwg::CheckBox,
     contrast_check: nwg::CheckBox,
+    collapse_button: nwg::Button,
     compare_button: nwg::Button,
     legend: Vec<nwg::Label>,
     list: nwg::ListView,
@@ -686,6 +837,16 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .map_err(|err| format!("Không tạo được nút so sánh: {err}"))?;
     compare_button.set_enabled(false);
 
+    let mut collapse_button = nwg::Button::default();
+    nwg::Button::builder()
+        .text("Thu gọn hết")
+        .position((660, 316))
+        .size((130, 30))
+        .parent(&window)
+        .build(&mut collapse_button)
+        .map_err(|err| format!("Không tạo được nút thu gọn: {err}"))?;
+    collapse_button.set_enabled(false);
+
     let mut contrast_check = nwg::CheckBox::default();
     nwg::CheckBox::builder()
         .text("Chữ tương phản cao")
@@ -708,6 +869,9 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
 
     list.set_headers_enabled(true);
     insert_columns(&list);
+    if let Some(list_handle) = list.handle.hwnd() {
+        enable_group_view(list_handle);
+    }
 
     let mut status_label = nwg::Label::default();
     nwg::Label::builder()
@@ -796,6 +960,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         search_input,
         errors_only_check,
         contrast_check,
+        collapse_button,
         compare_button,
         legend,
         list,
@@ -909,12 +1074,14 @@ fn layout(ui: &Ui, width: i32, height: i32) {
 
     ui.search_input.set_position(MARGIN, 318);
     ui.search_input
-        .set_size((full_width - 610).max(220) as u32, 26);
-    let filter_x = MARGIN + (full_width - 610).max(220) + 10;
+        .set_size((full_width - 750).max(220) as u32, 26);
+    let filter_x = MARGIN + (full_width - 750).max(220) + 10;
     ui.errors_only_check.set_position(filter_x, 319);
     ui.errors_only_check.set_size(170, 24);
     ui.contrast_check.set_position(filter_x + 180, 319);
     ui.contrast_check.set_size(210, 24);
+    ui.collapse_button.set_position(width - MARGIN - 340, 316);
+    ui.collapse_button.set_size(130, 30);
     ui.compare_button.set_position(width - MARGIN - 200, 316);
     ui.compare_button.set_size(200, 30);
 
@@ -987,6 +1154,14 @@ struct AppState {
     /// Shared with the raw custom-draw hook so toggling contrast repaints
     /// immediately without rebuilding the row list.
     contrast_cell: Rc<Cell<bool>>,
+    /// Folder keys the user collapsed. Survives filtering and sorting until
+    /// the next scan.
+    collapsed_groups: std::collections::HashSet<String>,
+    /// `(folder key, group id)` of the groups currently shown, used by the
+    /// collapse/expand-all button.
+    visible_groups: Vec<(String, i32)>,
+    /// Whether every visible group is currently collapsed.
+    all_collapsed: bool,
     progress_total: usize,
     progress_done: usize,
     live_pages: u64,
@@ -1020,6 +1195,9 @@ impl AppState {
             errors_only: false,
             high_contrast: settings.high_contrast,
             contrast_cell: Rc::new(Cell::new(settings.high_contrast)),
+            collapsed_groups: std::collections::HashSet::new(),
+            visible_groups: Vec::new(),
+            all_collapsed: false,
             progress_total: 0,
             progress_done: 0,
             live_pages: 0,
@@ -1099,6 +1277,8 @@ fn handle_event(
                 export_report(ui, state, ReportKind::Csv);
             } else if handle == ui.open_button.handle {
                 open_folder(ui, state);
+            } else if handle == ui.collapse_button.handle {
+                toggle_collapse_all(ui, state);
             } else if handle == ui.compare_button.handle {
                 compare_with_previous(ui, state);
             } else if handle == ui.errors_only_check.handle {
@@ -1274,6 +1454,8 @@ fn select_folder(ui: &Ui, state: &Rc<RefCell<AppState>>, selected: PathBuf) {
     ui.search_input.set_text("");
     ui.errors_only_check
         .set_check_state(nwg::CheckBoxState::Unchecked);
+    ui.collapse_button.set_text("Thu gọn hết");
+    ui.collapse_button.set_enabled(false);
 }
 
 fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
@@ -1403,6 +1585,9 @@ fn reset_filter_sort(state: &mut AppState) {
     state.sort_ascending = true;
     state.filter_text.clear();
     state.errors_only = false;
+    state.collapsed_groups.clear();
+    state.visible_groups.clear();
+    state.all_collapsed = false;
 }
 
 fn cancel_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
@@ -1423,6 +1608,7 @@ fn set_scanning_ui(ui: &Ui, scanning: bool) {
     ui.search_input.set_enabled(!scanning);
     ui.errors_only_check.set_enabled(!scanning);
     ui.contrast_check.set_enabled(!scanning);
+    ui.collapse_button.set_enabled(false);
     ui.scan_button.set_enabled(!scanning);
     ui.cancel_button.set_enabled(scanning);
     ui.html_button.set_enabled(false);
@@ -1551,23 +1737,14 @@ fn clear_rows(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     state.row_paths.borrow_mut().clear();
     drop(state);
 
+    if let Some(list_handle) = ui.list.handle.hwnd() {
+        clear_groups(list_handle);
+    }
+
     ui.list.set_redraw(false);
     ui.list.clear();
     ui.list.set_redraw(true);
     ui.list.invalidate();
-}
-
-/// Folder cell text: root files get a "GỐC" badge, nested files get an
-/// indented "CẤP n" badge followed by their relative folder path.
-fn folder_cell(file: &FileReport) -> String {
-    let depth = file.folder_depth();
-    if depth == 0 {
-        return "GỐC · thư mục đã chọn".to_string();
-    }
-
-    let indent = "   ".repeat(depth.saturating_sub(1));
-    let folder = file.relative_folder().unwrap_or_default();
-    format!("{indent}└─ CẤP {depth} · {folder}")
 }
 
 fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &FileReport) {
@@ -1609,19 +1786,22 @@ fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &
 }
 
 /// Rebuilds the ListView from the finished report, applying the current
-/// search filter, the errors-only checkbox and the active column sort.
+/// search filter, the errors-only checkbox and the active column sort, then
+/// rebuilds the collapsible folder headers.
 fn refresh_list(ui: &Ui, state: &Rc<RefCell<AppState>>) {
-    let (files, sort_column, ascending, filter, errors_only) = {
+    let (files, folder_name, sort_column, ascending, filter, errors_only, collapsed) = {
         let state = state.borrow();
         let Some(report) = state.last_report.clone() else {
             return;
         };
         (
             report.files,
+            report.folder_name,
             state.sort_column,
             state.sort_ascending,
             state.filter_text.clone(),
             state.errors_only,
+            state.collapsed_groups.clone(),
         )
     };
 
@@ -1634,21 +1814,24 @@ fn refresh_list(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     sort_rows(&mut rows, sort_column, ascending);
 
     ui.list.set_redraw(false);
-    {
-        let state = state.borrow();
-        state.row_styles.borrow_mut().clear();
-        state.row_paths.borrow_mut().clear();
-    }
-    ui.list.clear();
-
-    for (display_index, (_, file)) in rows.iter().enumerate() {
-        insert_file_row(ui, state, display_index + 1, file);
-    }
+    rebuild_folder_groups(ui, state, &folder_name, &rows, &collapsed);
 
     ui.list.set_redraw(true);
     ui.list.invalidate();
 
-    if rows.len() == files.len() {
+    if rows.is_empty() && !files.is_empty() {
+        ui.results_hint.set_text(&format!(
+            "Đã thu gọn {} tệp trong {} thư mục · nhấn “Mở rộng hết” để xem",
+            format_number(files.len() as u64),
+            format_number(
+                files
+                    .iter()
+                    .map(FileReport::relative_folder)
+                    .collect::<std::collections::HashSet<_>>()
+                    .len() as u64
+            )
+        ));
+    } else if rows.len() == files.len() {
         ui.results_hint.set_text(&format!(
             "{} tệp · {} thư mục · {} trang",
             format_number(files.len() as u64),
@@ -1675,6 +1858,135 @@ fn refresh_list(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     }
 }
 
+/// Groups the freshly filtered rows under one header per folder. Root first,
+/// then alphabetical. Collapsed folders keep their header (with full folder
+/// totals) but their rows are left out of the ListView, so "Thu gọn" works
+/// even though native group collapsing is unreliable here. Display indices
+/// always match the actually inserted rows.
+fn rebuild_folder_groups(
+    ui: &Ui,
+    state: &Rc<RefCell<AppState>>,
+    folder_name: &str,
+    rows: &[(usize, &FileReport)],
+    collapsed: &std::collections::HashSet<String>,
+) {
+    use std::collections::BTreeMap;
+
+    let Some(list_handle) = ui.list.handle.hwnd() else {
+        return;
+    };
+
+    clear_groups(list_handle);
+    ui.list.clear();
+    {
+        let state = state.borrow();
+        state.row_styles.borrow_mut().clear();
+        state.row_paths.borrow_mut().clear();
+    }
+
+    let mut per_folder: BTreeMap<Option<String>, Vec<&FileReport>> = BTreeMap::new();
+    for (_, file) in rows {
+        per_folder.entry(folder_key(file)).or_default().push(*file);
+    }
+
+    let mut ordered: Vec<(Option<String>, Vec<&FileReport>)> = Vec::new();
+    if let Some(root_rows) = per_folder.remove(&None) {
+        ordered.push((None, root_rows));
+    }
+    ordered.extend(per_folder.into_iter());
+
+    let mut visible = Vec::with_capacity(ordered.len());
+    let mut display_index = 0usize;
+    for (group_index, (folder, folder_rows)) in ordered.iter().enumerate() {
+        let group_id = group_index as i32 + 1;
+        let key = folder.clone().unwrap_or_default();
+        let title = group_title(folder, folder_name, folder_rows);
+        if !insert_folder_group(list_handle, group_id, &title) {
+            continue;
+        }
+        visible.push((key.clone(), group_id));
+
+        if collapsed.contains(&key) {
+            continue;
+        }
+        for file in folder_rows {
+            insert_file_row(ui, state, display_index + 1, file);
+            set_row_group(list_handle, display_index, group_id);
+            display_index += 1;
+        }
+    }
+
+    // Win32 does not paint group headers when the view holds no items at
+    // all, so a fully collapsed view would look broken. Show one inert
+    // placeholder row instead; it carries no path or style, so double-click,
+    // context menu and Enter safely ignore it (all guarded by row_paths).
+    if display_index == 0 {
+        let row = [
+            "—".to_string(),
+            String::new(),
+            "Đã thu gọn tất cả — nhấn “Mở rộng hết” để xem chi tiết".to_string(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        ];
+        ui.list.insert_items_row(None, &row);
+    }
+
+    {
+        let mut state = state.borrow_mut();
+        state.visible_groups = visible;
+        state.all_collapsed = !state.visible_groups.is_empty()
+            && state
+                .visible_groups
+                .iter()
+                .all(|(key, _)| collapsed.contains(key));
+    }
+
+    update_collapse_button(ui, state);
+}
+
+fn update_collapse_button(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let (enabled, all_collapsed) = {
+        let state = state.borrow();
+        (!state.visible_groups.is_empty() && !state.scanning, state.all_collapsed)
+    };
+    ui.collapse_button.set_enabled(enabled);
+    ui.collapse_button.set_text(if all_collapsed {
+        "Mở rộng hết"
+    } else {
+        "Thu gọn hết"
+    });
+}
+
+/// Collapses or expands every visible folder group, depending on the current
+/// state, and remembers the choice until the next scan. Implemented by
+/// rebuilding the list without (or with) the collapsed rows.
+fn toggle_collapse_all(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let has_groups = !state.borrow().visible_groups.is_empty();
+    if has_groups {
+        {
+            let mut borrowed = state.borrow_mut();
+            let collapse = !borrowed.all_collapsed;
+            borrowed.all_collapsed = collapse;
+            if collapse {
+                let keys: Vec<String> = borrowed
+                    .visible_groups
+                    .iter()
+                    .map(|(key, _)| key.clone())
+                    .collect();
+                for key in keys {
+                    borrowed.collapsed_groups.insert(key);
+                }
+            } else {
+                borrowed.collapsed_groups.clear();
+            }
+        }
+        refresh_list(ui, state);
+    }
+}
 /// Whether a file row passes the search box and the errors-only checkbox.
 /// The search matches every whitespace-separated word (case-insensitive)
 /// against the file name and the relative path.
@@ -1934,8 +2246,9 @@ fn install_window_hooks(
 }
 
 /// Binds F5 (scan the selected folder again) on the window and on every
-/// control that can hold keyboard focus. NWG has no accelerator table API, so
-/// the key is caught with a small subclass per control.
+/// control that can hold keyboard focus. Enter on the result list opens the
+/// selected PDF, mirroring double-click. NWG has no accelerator table API,
+/// so the keys are caught with a small subclass per control.
 fn install_shortcuts(ui: &Rc<Ui>, state: &Rc<RefCell<AppState>>) -> Vec<nwg::RawEventHandler> {
     let handles = [
         ui.window.handle,
@@ -1949,7 +2262,18 @@ fn install_shortcuts(ui: &Rc<Ui>, state: &Rc<RefCell<AppState>>) -> Vec<nwg::Raw
         ui.open_button.handle,
         ui.html_button.handle,
         ui.csv_button.handle,
+        ui.search_input.handle,
+        ui.errors_only_check.handle,
+        ui.contrast_check.handle,
+        ui.collapse_button.handle,
+        ui.compare_button.handle,
     ];
+    let list_handle = ui
+        .list
+        .handle
+        .hwnd()
+        .expect("result list must be bound");
+    let owner = ui.window.handle;
 
     let mut handlers = Vec::new();
     for handle in handles {
@@ -1959,6 +2283,15 @@ fn install_shortcuts(ui: &Rc<Ui>, state: &Rc<RefCell<AppState>>) -> Vec<nwg::Raw
             if msg == WM_KEYDOWN && wparam == VK_F5 as usize {
                 start_scan(&ui, &state);
                 return Some(0);
+            }
+            if msg == WM_KEYDOWN && wparam == VK_RETURN as usize {
+                // Only hijack Enter when the result list itself has focus so
+                // buttons keep their default activation behaviour.
+                let focused = unsafe { GetFocus() };
+                if focused == list_handle {
+                    open_selected_row(owner, &state, list_handle);
+                    return Some(0);
+                }
             }
             None
         });
@@ -2101,7 +2434,7 @@ fn join_worker(state: &Rc<RefCell<AppState>>) {
 
 fn set_summary_values(ui: &Ui, pages: u64, a4_pages: f64, files: usize, errors: usize, size: u64) {
     ui.pages_value.set_text(&format_number(pages));
-    ui.a4_value.set_text(&format!("{a4_pages:.1}"));
+    ui.a4_value.set_text(&format_a4(a4_pages));
     ui.files_value.set_text(&format_number(files as u64));
     ui.errors_value.set_text(&format_number(errors as u64));
     ui.size_value.set_text(&format_bytes(size));
@@ -2367,16 +2700,34 @@ mod tests {
     }
 
     #[test]
-    fn folder_cells_show_level_and_hierarchy_indentation() {
-        assert_eq!(
-            folder_cell(&file("root.pdf", None)),
-            "GỐC · thư mục đã chọn"
-        );
-        assert_eq!(folder_cell(&file(r"A\one.pdf", None)), "└─ CẤP 1 · A");
+    fn folder_cells_show_level_badges() {
+        assert_eq!(folder_cell(&file("root.pdf", None)), "GỐC");
+        assert_eq!(folder_cell(&file(r"A\one.pdf", None)), "CẤP 1");
         assert_eq!(
             folder_cell(&file(r"A\B\two.pdf", None)),
-            "   └─ CẤP 2 · A\\B"
+            "CẤP 2"
         );
+    }
+
+    #[test]
+    fn group_titles_summarize_folders() {
+        let root = FileReport::test_file("root.pdf", "root.pdf", Some(2), None);
+        let nested =
+            FileReport::test_file(r"A\B\deep.pdf", r"A\B\deep.pdf", Some(4), None);
+
+        let root_refs = [&root];
+        let title = group_title(&None, "TaiLieu", &root_refs);
+        assert!(title.starts_with("TaiLieu"));
+        assert!(title.contains("GỐC"));
+        assert!(title.contains("1 tệp"));
+        assert!(title.contains("2 trang"));
+
+        let nested_refs = [&nested];
+        let title = group_title(&Some("A\\B".to_string()), "BatKy", &nested_refs);
+        assert!(title.contains("└─ B"));
+        assert!(title.contains("CẤP 2"));
+        assert!(title.contains("A / B"));
+        assert!(title.contains("4 trang"));
     }
 
     #[test]

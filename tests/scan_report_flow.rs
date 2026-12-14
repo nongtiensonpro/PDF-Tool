@@ -140,6 +140,8 @@ fn scan_and_exports_flow_for_a_nested_folder() {
     assert!(html.contains("Tài liệu con"));
     assert!(html.contains("THƯ MỤC CON · CẤP 1"));
     assert!(html.contains("THƯ MỤC CON · CẤP 2"));
+    assert!(html.contains("<details class=\"folder-group\""));
+    assert!(html.contains("Nhấn vào tiêu đề nhóm để thu gọn"));
 
     // CSV report with UTF-8 BOM so Excel opens Vietnamese correctly.
     let csv_path = write_csv_report(&report).unwrap();
@@ -149,8 +151,14 @@ fn scan_and_exports_flow_for_a_nested_folder() {
     assert!(csv_bytes.starts_with(b"\xEF\xBB\xBF"));
     let csv = String::from_utf8(csv_bytes[3..].to_vec()).unwrap();
     assert_eq!(csv, csv_report(&report));
-    assert!(csv.contains("\"1\",\"Con\",\"Tài liệu con\",\"con.pdf\""));
-    assert!(csv.contains("\"2\",\"Con\",\"Tài liệu con\\Sâu hơn\",\"sau.pdf\""));
+    assert!(csv.contains("\"TÓM TẮT THEO THƯ MỤC\""));
+    assert!(csv.contains("\"1\",\"Con\""));
+    assert!(csv.contains("Tài liệu con"));
+    assert!(csv.contains("\"CHI TIẾT THEO THƯ MỤC\""));
+    assert!(csv.contains("THƯ MỤC GỐC:"));
+    assert!(csv.contains("THƯ MỤC CON · CẤP 1:"));
+    assert!(csv.contains("Tổng Tài liệu con:"));
+    assert!(csv.contains("hong.pdf"));
     assert!(csv.contains("\"1.4\",\"Không\",\"A4\""));
 
     // JSON report for automation.

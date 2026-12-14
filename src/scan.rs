@@ -171,7 +171,7 @@ impl FileReport {
     /// A4-equivalent pages formatted with one decimal, or `—` when unknown.
     pub fn a4_pages_label(&self) -> String {
         self.a4_pages
-            .map(|pages| format!("{pages:.1}"))
+            .map(crate::util::format_a4)
             .unwrap_or_else(|| "—".to_string())
     }
 }

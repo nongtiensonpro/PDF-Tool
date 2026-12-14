@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+﻿use std::collections::BTreeMap;
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as IoWrite};
@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use chrono::Local;
 
 use crate::scan::{FileReport, ScanReport};
-use crate::util::{format_bytes, format_datetime, format_number, format_system_time_short};
+use crate::util::{
+    format_a4, format_bytes, format_datetime, format_number, format_system_time_short,
+};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -211,7 +213,7 @@ pub fn html_report(report: &ScanReport) -> String {
             "<section class=\"details-heading\">\
                 <div>\
                     <h2>Chi tiết theo thư mục</h2>\
-                    <p>Mỗi nhóm là một thư mục. Nhãn và màu cho biết thư mục gốc hay thư mục con cấp mấy.</p>\
+                    <p>Mỗi nhóm là một thư mục. Nhấn vào tiêu đề nhóm để thu gọn hoặc mở rộng. Nhãn và màu cho biết thư mục gốc hay thư mục con cấp mấy.</p>\
                 </div>\
                 <span>{detail_summary}</span>\
             </section>"
@@ -379,31 +381,27 @@ fn render_tree_node(node: &FolderNode<'_>, depth: usize, name: &str, out: &mut S
 }
 
 fn render_folder_sections(report: &ScanReport) -> String {
-    let mut groups: BTreeMap<Option<String>, Vec<&FileReport>> = BTreeMap::new();
-    for file in &report.files {
-        groups.entry(file.relative_folder()).or_default().push(file);
-    }
-
     let mut out = String::new();
     let mut number = 0usize;
 
-    for (folder, files) in &groups {
-        let depth = folder
-            .as_deref()
-            .map(|folder| folder.split('\\').count())
-            .unwrap_or(0);
+    for (folder, files) in folder_groups(report) {
+        let depth = folder_depth_of(&folder);
         let palette = folder_palette(depth);
         let level = if depth == 0 {
             "THƯ MỤC GỐC".to_string()
         } else {
             format!("THƯ MỤC CON · CẤP {depth}")
         };
-        let title = match folder {
-            Some(folder) => folder.rsplit('\\').next().unwrap_or(folder).to_string(),
+        let title = match &folder {
+            Some(path) => path
+                .rsplit('\\')
+                .next()
+                .unwrap_or(path)
+                .to_string(),
             None => report.folder_name.clone(),
         };
-        let path = match folder {
-            Some(folder) => format!("{} / {}", report.folder_name, folder.replace('\\', " / ")),
+        let path = match &folder {
+            Some(path) => format!("{} / {}", report.folder_name, path.replace('\\', " / ")),
             None => report.folder.display().to_string(),
         };
         let pages: u64 = files
@@ -415,15 +413,16 @@ fn render_folder_sections(report: &ScanReport) -> String {
 
         let _ = write!(
             out,
-            "<section class=\"folder-group\" style=\"--accent:{};--soft:{};--ink:{}\">\
-                <div class=\"folder-head\">\
+            "<details class=\"folder-group\" style=\"--accent:{};--soft:{};--ink:{}\" open>\
+                <summary class=\"folder-head\">\
                     <div class=\"folder-heading\">\
                         <span class=\"folder-level\">{level}</span>\
                         <h3>{title}</h3>\
                         <div class=\"folder-path\">{path}</div>\
                     </div>\
                     <div class=\"folder-stats\">{} tệp · {} trang · {} A4 · {}</div>\
-                </div>\
+                    <span class=\"folder-toggle\" aria-hidden=\"true\"></span>\
+                </summary>\
                 <table>\
                     <thead><tr>\
                         <th class=\"number\">STT</th>\
@@ -441,7 +440,7 @@ fn render_folder_sections(report: &ScanReport) -> String {
             palette.ink,
             format_number(files.len() as u64),
             format_number(pages),
-            format!("{a4_pages:.1}"),
+            format_a4(a4_pages),
             escape_html(&format_bytes(size)),
             level = level,
             title = escape_html(&title),
@@ -503,7 +502,7 @@ fn render_folder_sections(report: &ScanReport) -> String {
             );
         }
 
-        out.push_str("</tbody></table></section>");
+        out.push_str("</tbody></table></details>");
     }
 
     out
@@ -545,65 +544,14 @@ pub fn csv_report(report: &ScanReport) -> String {
     out.push_str(&csv_row(["Tổng số trang", total_pages.as_str()]));
     out.push_str(&csv_row(["Tổng dung lượng (byte)", total_size.as_str()]));
     out.push_str("\r\n");
-    out.push_str(&csv_row([
-        "STT",
-        "Cấp thư mục",
-        "Loại thư mục",
-        "Thư mục chứa tệp",
-        "Tên tệp",
-        "Đường dẫn tương đối",
-        "Đường dẫn đầy đủ",
-        "Số trang",
-        "Dung lượng (byte)",
-        "Dung lượng",
-        "Sửa đổi",
-        "Trạng thái",
-        "Lỗi",
-        "Phiên bản PDF",
-        "Mã hóa",
-        "Khổ trang",
-        "Trang A4 quy đổi",
-    ]));
 
-    for (index, file) in report.files.iter().enumerate() {
-        let number = (index + 1).to_string();
-        let pages = file
-            .page_count
-            .map(|pages| pages.to_string())
-            .unwrap_or_default();
-        let size_bytes = file.size_bytes.to_string();
-        let size_human = format_bytes(file.size_bytes);
-        let modified = format_system_time_short(file.modified);
-        let status = if file.success() { "OK" } else { "Lỗi" };
-        let error = file.error.clone().unwrap_or_default();
-        let folder_depth = file.folder_depth();
-        let folder_level = folder_depth.to_string();
-        let folder_kind = if folder_depth == 0 { "Gốc" } else { "Con" };
-        let folder = file.relative_folder();
-        let folder_name = folder.as_deref().unwrap_or("(thư mục gốc)");
-        let file_name = file.file_name();
-        let full_path = file.path.display().to_string();
+    // Per-folder summary first so a spreadsheet reader sees each folder's
+    // totals without scrolling through every file.
+    write_csv_folder_summary(&mut out, report);
+    out.push_str("\r\n");
 
-        out.push_str(&csv_row([
-            number.as_str(),
-            folder_level.as_str(),
-            folder_kind,
-            folder_name,
-            file_name.as_str(),
-            file.relative_path.as_str(),
-            full_path.as_str(),
-            pages.as_str(),
-            size_bytes.as_str(),
-            size_human.as_str(),
-            modified.as_str(),
-            status,
-            error.as_str(),
-            file.pdf_version.as_deref().unwrap_or(""),
-            if file.encrypted { "Có" } else { "Không" },
-            file.page_size_label().as_str(),
-            file.a4_pages_label().as_str(),
-        ]));
-    }
+    // Detailed rows grouped by folder, each with its own header and subtotal.
+    write_csv_folder_details(&mut out, report);
 
     if !report.warnings.is_empty() {
         out.push_str("\r\n");
@@ -614,6 +562,183 @@ pub fn csv_report(report: &ScanReport) -> String {
     }
 
     out
+}
+
+/// One entry per folder: level, totals and sizes. Root folder first.
+fn write_csv_folder_summary(out: &mut String, report: &ScanReport) {
+    out.push_str(&csv_row(["TÓM TẮT THEO THƯ MỤC"]));
+    out.push_str(&csv_row([
+        "Cấp thư mục",
+        "Loại thư mục",
+        "Thư mục",
+        "Đường dẫn",
+        "Số tệp",
+        "Số trang",
+        "Trang A4 quy đổi",
+        "Dung lượng (byte)",
+        "Dung lượng",
+    ]));
+
+    for (folder, files) in folder_groups(report) {
+        let depth = folder_depth_of(&folder);
+        let kind = if depth == 0 { "Gốc" } else { "Con" };
+        let level = depth.to_string();
+        let name = match &folder {
+            Some(folder) => folder
+                .rsplit('\\')
+                .next()
+                .unwrap_or(folder)
+                .to_string(),
+            None => report.folder_name.clone(),
+        };
+        let path = match &folder {
+            Some(folder) => format!("{} / {}", report.folder_name, folder.replace('\\', " / ")),
+            None => report.folder.display().to_string(),
+        };
+        let count = files.len().to_string();
+        let pages: u64 = files.iter().map(|file| file.page_count.unwrap_or(0) as u64).sum();
+        let pages_text = format_number(pages);
+        let a4: f64 = files.iter().filter_map(|file| file.a4_pages).sum();
+        let a4_text = format_a4(a4);
+        let size: u64 = files.iter().map(|file| file.size_bytes).sum();
+
+        out.push_str(&csv_row([
+            level.as_str(),
+            kind,
+            name.as_str(),
+            path.as_str(),
+            count.as_str(),
+            pages_text.as_str(),
+            a4_text.as_str(),
+            size.to_string().as_str(),
+            format_bytes(size).as_str(),
+        ]));
+    }
+}
+
+fn write_csv_folder_details(out: &mut String, report: &ScanReport) {
+    out.push_str(&csv_row(["CHI TIẾT THEO THƯ MỤC"]));
+
+    let mut number = 0usize;
+    for (folder, files) in folder_groups(report) {
+        let depth = folder_depth_of(&folder);
+        let level_label = if depth == 0 {
+            "THƯ MỤC GỐC".to_string()
+        } else {
+            format!("THƯ MỤC CON · CẤP {depth}")
+        };
+        let title = match &folder {
+            Some(folder) => folder
+                .rsplit('\\')
+                .next()
+                .map(|leaf| format!("{leaf} ({})", folder.replace('\\', " / ")))
+                .unwrap_or_else(|| folder.clone()),
+            None => report.folder_name.clone(),
+        };
+        let pages: u64 = files.iter().map(|file| file.page_count.unwrap_or(0) as u64).sum();
+        let a4: f64 = files.iter().filter_map(|file| file.a4_pages).sum();
+        let size: u64 = files.iter().map(|file| file.size_bytes).sum();
+        let header = format!(
+            "{level_label}: {title} — {} tệp · {} trang · {} A4 · {}",
+            format_number(files.len() as u64),
+            format_number(pages),
+            format_a4(a4),
+            format_bytes(size)
+        );
+        out.push_str(&csv_row([header.as_str()]));
+
+        out.push_str(&csv_row([
+            "STT",
+            "Tên tệp",
+            "Đường dẫn tương đối",
+            "Đường dẫn đầy đủ",
+            "Số trang",
+            "Dung lượng (byte)",
+            "Dung lượng",
+            "Sửa đổi",
+            "Trạng thái",
+            "Lỗi",
+            "Phiên bản PDF",
+            "Mã hóa",
+            "Khổ trang",
+            "Trang A4 quy đổi",
+        ]));
+
+        for file in &files {
+            number += 1;
+            let file_number = number.to_string();
+            let pages = file
+                .page_count
+                .map(|pages| pages.to_string())
+                .unwrap_or_default();
+            let size_bytes = file.size_bytes.to_string();
+            let size_human = format_bytes(file.size_bytes);
+            let modified = format_system_time_short(file.modified);
+            let status = if file.success() { "OK" } else { "Lỗi" };
+            let error = file.error.clone().unwrap_or_default();
+            let file_name = file.file_name();
+            let full_path = file.path.display().to_string();
+
+            out.push_str(&csv_row([
+                file_number.as_str(),
+                file_name.as_str(),
+                file.relative_path.as_str(),
+                full_path.as_str(),
+                pages.as_str(),
+                size_bytes.as_str(),
+                size_human.as_str(),
+                modified.as_str(),
+                status,
+                error.as_str(),
+                file.pdf_version.as_deref().unwrap_or(""),
+                if file.encrypted { "Có" } else { "Không" },
+                file.page_size_label().as_str(),
+                file.a4_pages_label().as_str(),
+            ]));
+        }
+
+        let subtotal = format!(
+            "Tổng {}: {} tệp · {} trang · {} A4 · {}",
+            match &folder {
+                Some(folder) => folder
+                    .rsplit('\\')
+                    .next()
+                    .unwrap_or(folder)
+                    .to_string(),
+                None => report.folder_name.clone(),
+            },
+            format_number(files.len() as u64),
+            format_number(pages),
+            format_a4(a4),
+            format_bytes(size)
+        );
+        out.push_str(&csv_row([subtotal.as_str()]));
+        out.push_str("\r\n");
+    }
+}
+
+/// Folders in display order: the scanned root first, then subfolders
+/// alphabetically. Shared by the summary and the detail sections so both
+/// agree on grouping.
+fn folder_groups(report: &ScanReport) -> Vec<(Option<String>, Vec<&FileReport>)> {
+    let mut groups: BTreeMap<Option<String>, Vec<&FileReport>> = BTreeMap::new();
+    for file in &report.files {
+        groups.entry(file.relative_folder()).or_default().push(file);
+    }
+
+    let mut ordered = Vec::with_capacity(groups.len());
+    if let Some(root_rows) = groups.remove(&None) {
+        ordered.push((None, root_rows));
+    }
+    ordered.extend(groups.into_iter());
+    ordered
+}
+
+fn folder_depth_of(folder: &Option<String>) -> usize {
+    folder
+        .as_deref()
+        .map(|path| path.split('\\').filter(|part| !part.is_empty()).count())
+        .unwrap_or(0)
 }
 
 pub fn write_json_report(report: &ScanReport) -> io::Result<PathBuf> {
@@ -1040,7 +1165,27 @@ body {
     padding: 15px 20px 14px;
     background: var(--soft);
     border-bottom: 1px solid var(--line);
+    cursor: pointer;
+    list-style: none;
 }
+.folder-head::-webkit-details-marker { display: none; }
+.folder-head::marker { content: ""; }
+.folder-toggle {
+    flex: none;
+    align-self: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 26px;
+    text-align: center;
+}
+details.folder-group:not([open]) .folder-toggle::after { content: "+"; }
+details.folder-group[open] .folder-toggle::after { content: "–"; }
+details.folder-group:not([open]) .folder-head { border-bottom: none; }
 .folder-heading { min-width: 0; }
 .folder-level {
     display: inline-block;
@@ -1214,13 +1359,24 @@ mod tests {
         assert!(csv.starts_with("\"BÁO CÁO ĐẾM TRANG PDF\"\r\n"));
         assert!(csv.contains("\"Thư mục\",\"Báo cáo <2026>\""));
         assert!(csv.contains("\"Tổng số trang\",\"12\""));
-        assert!(csv.contains("\"Cấp thư mục\",\"Loại thư mục\",\"Thư mục chứa tệp\""));
-        assert!(csv.contains("\"Đường dẫn tương đối\""));
+
+        // Per-folder summary table comes before the details.
+        assert!(csv.contains("\"TÓM TẮT THEO THƯ MỤC\""));
+        assert!(csv.contains("\"Cấp thư mục\",\"Loại thư mục\",\"Thư mục\",\"Đường dẫn\""));
+        assert!(csv.contains("\"0\",\"Gốc\""));
+        assert!(csv.contains("\"1\",\"Con\",\"sub\""));
+
+        // Details are grouped: folder header, column header, rows, subtotal.
+        assert!(csv.contains("\"CHI TIẾT THEO THƯ MỤC\""));
+        assert!(csv.contains("THƯ MỤC GỐC:"));
+        assert!(csv.contains("THƯ MỤC CON · CẤP 1:"));
+        assert!(csv.contains("\"STT\",\"Tên tệp\",\"Đường dẫn tương đối\""));
         assert!(csv.contains("\"Phiên bản PDF\",\"Mã hóa\",\"Khổ trang\",\"Trang A4 quy đổi\""));
-        assert!(csv.contains("\"0\",\"Gốc\",\"(thư mục gốc)\",\"hop-dong.pdf\""));
-        assert!(csv.contains("\"1\",\"Con\",\"sub\",\"loi.pdf\""));
+        assert!(csv.contains("\"hop-dong.pdf\",\"hop-dong.pdf\""));
         assert!(csv.contains("\"sub\\loi.pdf\""));
         assert!(csv.contains("\"Tệp bị hỏng & không đọc được\""));
+        assert!(csv.contains("Tổng Báo cáo <2026>: 1 tệp · 12 trang"));
+        assert!(csv.contains("Tổng sub: 1 tệp · 0 trang"));
         assert!(csv.contains("\"CẢNH BÁO TRONG QUÁ TRÌNH QUÉT\""));
     }
 
