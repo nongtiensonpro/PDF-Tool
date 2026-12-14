@@ -1,4 +1,4 @@
-﻿use std::cell::{Cell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::mem::{size_of, zeroed};
 use std::os::windows::ffi::OsStrExt;
@@ -14,10 +14,10 @@ use nwg::{Event, EventData};
 use winapi::shared::windef::{HWND, RECT};
 use winapi::um::commctrl::{
     CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NEWFONT, CDRF_NOTIFYITEMDRAW,
-    LVIF_GROUPID, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_ENABLEGROUPVIEW, LVM_GETITEMSTATE,
-    LVM_GETNEXTITEM, LVM_INSERTGROUP, LVM_REMOVEALLGROUPS, LVM_SETITEMSTATE,
-    LVM_SETITEMW, LVNI_SELECTED, LVGF_GROUPID, LVGF_HEADER, LVGROUP,
-    NMLVCUSTOMDRAW, NMITEMACTIVATE, NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK,
+    LVGF_GROUPID, LVGF_HEADER, LVGROUP, LVIF_GROUPID, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW,
+    LVM_ENABLEGROUPVIEW, LVM_GETITEMSTATE, LVM_GETNEXTITEM, LVM_INSERTGROUP, LVM_REMOVEALLGROUPS,
+    LVM_SETITEMSTATE, LVM_SETITEMW, LVNI_SELECTED, NMITEMACTIVATE, NMLVCUSTOMDRAW, NM_CUSTOMDRAW,
+    NM_DBLCLK, NM_RCLICK,
 };
 use winapi::um::shellapi::ShellExecuteW;
 use winapi::um::winbase::{GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
@@ -34,9 +34,7 @@ use winapi::um::winuser::{
 use pdf_tool::report::{write_csv_report, write_html_report, VERSION};
 use pdf_tool::scan::{folder_display_name, scan_folder, FileReport, ScanReport, ScanUpdate};
 use pdf_tool::settings::{self, Settings, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
-use pdf_tool::util::{
-    format_a4, format_bytes, format_number, format_system_time_short, truncate,
-};
+use pdf_tool::util::{format_a4, format_bytes, format_number, format_system_time_short, truncate};
 
 const WINDOW_TITLE: &str = "PDF Tool – Đếm số trang PDF";
 const MARGIN: i32 = 20;
@@ -365,19 +363,15 @@ fn group_stats(folder: &Option<String>, files: &[&FileReport]) -> String {
     } else {
         format!("CẤP {depth}")
     };
-    let pages: u64 = files.iter().map(|file| file.page_count.unwrap_or(0) as u64).sum();
+    let pages: u64 = files
+        .iter()
+        .map(|file| file.page_count.unwrap_or(0) as u64)
+        .sum();
     let a4: f64 = files.iter().filter_map(|file| file.a4_pages).sum();
     let size: u64 = files.iter().map(|file| file.size_bytes).sum();
     let full_path = match folder {
         // Skip the full path when it merely repeats the leaf folder name.
-        Some(path)
-            if path
-                .rsplit('\\')
-                .next()
-                .is_some_and(|leaf| path == leaf) =>
-        {
-            String::new()
-        }
+        Some(path) if path.rsplit('\\').next().is_some_and(|leaf| path == leaf) => String::new(),
         Some(path) => format!(" · {}", path.replace('\\', " / ")),
         None => String::new(),
     };
@@ -1951,7 +1945,10 @@ fn rebuild_folder_groups(
 fn update_collapse_button(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     let (enabled, all_collapsed) = {
         let state = state.borrow();
-        (!state.visible_groups.is_empty() && !state.scanning, state.all_collapsed)
+        (
+            !state.visible_groups.is_empty() && !state.scanning,
+            state.all_collapsed,
+        )
     };
     ui.collapse_button.set_enabled(enabled);
     ui.collapse_button.set_text(if all_collapsed {
@@ -2268,11 +2265,7 @@ fn install_shortcuts(ui: &Rc<Ui>, state: &Rc<RefCell<AppState>>) -> Vec<nwg::Raw
         ui.collapse_button.handle,
         ui.compare_button.handle,
     ];
-    let list_handle = ui
-        .list
-        .handle
-        .hwnd()
-        .expect("result list must be bound");
+    let list_handle = ui.list.handle.hwnd().expect("result list must be bound");
     let owner = ui.window.handle;
 
     let mut handlers = Vec::new();
@@ -2703,17 +2696,13 @@ mod tests {
     fn folder_cells_show_level_badges() {
         assert_eq!(folder_cell(&file("root.pdf", None)), "GỐC");
         assert_eq!(folder_cell(&file(r"A\one.pdf", None)), "CẤP 1");
-        assert_eq!(
-            folder_cell(&file(r"A\B\two.pdf", None)),
-            "CẤP 2"
-        );
+        assert_eq!(folder_cell(&file(r"A\B\two.pdf", None)), "CẤP 2");
     }
 
     #[test]
     fn group_titles_summarize_folders() {
         let root = FileReport::test_file("root.pdf", "root.pdf", Some(2), None);
-        let nested =
-            FileReport::test_file(r"A\B\deep.pdf", r"A\B\deep.pdf", Some(4), None);
+        let nested = FileReport::test_file(r"A\B\deep.pdf", r"A\B\deep.pdf", Some(4), None);
 
         let root_refs = [&root];
         let title = group_title(&None, "TaiLieu", &root_refs);

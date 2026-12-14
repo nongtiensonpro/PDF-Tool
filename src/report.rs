@@ -1,4 +1,4 @@
-﻿use std::collections::BTreeMap;
+use std::collections::BTreeMap;
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as IoWrite};
@@ -393,11 +393,7 @@ fn render_folder_sections(report: &ScanReport) -> String {
             format!("THƯ MỤC CON · CẤP {depth}")
         };
         let title = match &folder {
-            Some(path) => path
-                .rsplit('\\')
-                .next()
-                .unwrap_or(path)
-                .to_string(),
+            Some(path) => path.rsplit('\\').next().unwrap_or(path).to_string(),
             None => report.folder_name.clone(),
         };
         let path = match &folder {
@@ -584,11 +580,7 @@ fn write_csv_folder_summary(out: &mut String, report: &ScanReport) {
         let kind = if depth == 0 { "Gốc" } else { "Con" };
         let level = depth.to_string();
         let name = match &folder {
-            Some(folder) => folder
-                .rsplit('\\')
-                .next()
-                .unwrap_or(folder)
-                .to_string(),
+            Some(folder) => folder.rsplit('\\').next().unwrap_or(folder).to_string(),
             None => report.folder_name.clone(),
         };
         let path = match &folder {
@@ -596,7 +588,10 @@ fn write_csv_folder_summary(out: &mut String, report: &ScanReport) {
             None => report.folder.display().to_string(),
         };
         let count = files.len().to_string();
-        let pages: u64 = files.iter().map(|file| file.page_count.unwrap_or(0) as u64).sum();
+        let pages: u64 = files
+            .iter()
+            .map(|file| file.page_count.unwrap_or(0) as u64)
+            .sum();
         let pages_text = format_number(pages);
         let a4: f64 = files.iter().filter_map(|file| file.a4_pages).sum();
         let a4_text = format_a4(a4);
@@ -635,7 +630,10 @@ fn write_csv_folder_details(out: &mut String, report: &ScanReport) {
                 .unwrap_or_else(|| folder.clone()),
             None => report.folder_name.clone(),
         };
-        let pages: u64 = files.iter().map(|file| file.page_count.unwrap_or(0) as u64).sum();
+        let pages: u64 = files
+            .iter()
+            .map(|file| file.page_count.unwrap_or(0) as u64)
+            .sum();
         let a4: f64 = files.iter().filter_map(|file| file.a4_pages).sum();
         let size: u64 = files.iter().map(|file| file.size_bytes).sum();
         let header = format!(
@@ -700,11 +698,7 @@ fn write_csv_folder_details(out: &mut String, report: &ScanReport) {
         let subtotal = format!(
             "Tổng {}: {} tệp · {} trang · {} A4 · {}",
             match &folder {
-                Some(folder) => folder
-                    .rsplit('\\')
-                    .next()
-                    .unwrap_or(folder)
-                    .to_string(),
+                Some(folder) => folder.rsplit('\\').next().unwrap_or(folder).to_string(),
                 None => report.folder_name.clone(),
             },
             format_number(files.len() as u64),
