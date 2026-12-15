@@ -26,9 +26,9 @@ use winapi::um::winuser::{
     AppendMenuW, BeginPaint, CloseClipboard, CreatePopupMenu, DestroyMenu, EmptyClipboard,
     EndPaint, FillRect, GetCursorPos, GetFocus, GetSystemMetrics, OpenClipboard, PostMessageW,
     SendMessageW, SetClipboardData, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu,
-    CF_UNICODETEXT, MF_SEPARATOR, MF_STRING, NMHDR, PAINTSTRUCT, SM_CXSCREEN, SM_CYSCREEN,
-    SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, VK_F5, VK_RETURN, WM_KEYDOWN, WM_NOTIFY,
-    WM_NULL, WM_PAINT,
+    CF_UNICODETEXT, DLGC_WANTALLKEYS, DLGC_WANTARROWS, DLGC_WANTCHARS, MF_SEPARATOR, MF_STRING,
+    NMHDR, PAINTSTRUCT, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    VK_F5, VK_RETURN, WM_GETDLGCODE, WM_KEYDOWN, WM_NOTIFY, WM_NULL, WM_PAINT,
 };
 
 use pdf_tool::report::{write_csv_report, write_html_report, VERSION};
@@ -2353,10 +2353,13 @@ fn install_window_hooks(
     .map_err(|err| format!("Không tạo được bộ vẽ tùy chỉnh cho cửa sổ: {err}"))
 }
 
-/// Binds F5 (scan the selected folder again) on the window and on every
-/// control that can hold keyboard focus. Enter on the result list opens the
-/// selected PDF, mirroring double-click. NWG has no accelerator table API,
-/// so the keys are caught with a small subclass per control.
+/// Binds F5 (scan the selected folder again) and Enter (open the selected
+/// PDF) on the window and on every control that can hold keyboard focus.
+/// NWG has no accelerator table API, so the keys are caught with a small
+/// subclass per control. The message loop runs `IsDialogMessage`, which
+/// would otherwise swallow a real Enter keypress as dialog navigation, so
+/// the result list additionally answers `WM_GETDLGCODE` asking for its keys
+/// to be dispatched (Tab is deliberately left out so focus can move away).
 fn install_shortcuts(ui: &Rc<Ui>, state: &Rc<RefCell<AppState>>) -> Vec<nwg::RawEventHandler> {
     let handles = [
         ui.window.handle,
@@ -2383,7 +2386,12 @@ fn install_shortcuts(ui: &Rc<Ui>, state: &Rc<RefCell<AppState>>) -> Vec<nwg::Raw
     for handle in handles {
         let ui = Rc::clone(ui);
         let state = Rc::clone(state);
-        let bound = nwg::bind_raw_event_handler(&handle, 0x10002, move |_hwnd, msg, wparam, _| {
+        let bound = nwg::bind_raw_event_handler(&handle, 0x10002, move |hwnd, msg, wparam, _| {
+            if msg == WM_GETDLGCODE && hwnd == list_handle {
+                // Let a real Enter key reach the WM_KEYDOWN handler below
+                // instead of being eaten as dialog navigation.
+                return Some(DLGC_WANTARROWS | DLGC_WANTCHARS | DLGC_WANTALLKEYS);
+            }
             if msg == WM_KEYDOWN && wparam == VK_F5 as usize {
                 start_scan(&ui, &state);
                 return Some(0);

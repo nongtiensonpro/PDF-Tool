@@ -585,8 +585,13 @@ try {
     if (-not $selOk) { throw 'Home key did not select the first row.' }
     # Enter opens the first row (Home selected it); that file was just
     # deleted above, so the app must report an error instead of launching
-    # anything. Delivered synchronously like the F5 rescan.
-    [void][E2E]::SendMessage($list3, 0x0100, [IntPtr]0x0D, [IntPtr]::Zero)
+    # anything. Deliver a real keypress through the input queue (exactly
+    # like a user) rather than SendMessage: focus handling is then
+    # identical to manual testing and nothing can block the script if the
+    # error dialog appears.
+    [void][E2E]::ForceForeground($window3)
+    Start-Sleep -Milliseconds 300
+    [E2E]::Key(0x0D)
     Start-Sleep -Milliseconds 500
     $dialog = [IntPtr]::Zero
     for ($i = 0; $i -lt 40; $i++) {
