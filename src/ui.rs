@@ -431,8 +431,6 @@ struct Fonts {
     title: nwg::Font,
     subtitle: nwg::Font,
     section: nwg::Font,
-    caption: nwg::Font,
-    value: nwg::Font,
 }
 
 fn make_font(size: u32, weight: u32) -> Result<nwg::Font, String> {
@@ -451,8 +449,6 @@ fn build_fonts() -> Result<Fonts, String> {
         title: make_font(22, 600)?,
         subtitle: make_font(10, 400)?,
         section: make_font(10, 600)?,
-        caption: make_font(9, 600)?,
-        value: make_font(22, 700)?,
     })
 }
 
@@ -473,11 +469,6 @@ struct Ui {
     scan_button: nwg::Button,
     cancel_button: nwg::Button,
     progress_label: nwg::Label,
-    progress: nwg::ProgressBar,
-    pages_caption: nwg::Label,
-    pages_value: nwg::Label,
-    /// One-line roll-up of the other totals shown under the big page count.
-    stats_compact: nwg::Label,
     results_title: nwg::Label,
     results_hint: nwg::Label,
     search_input: nwg::TextInput,
@@ -641,46 +632,6 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut progress_label)
         .map_err(|err| format!("Không tạo được dòng trạng thái quét: {err}"))?;
-
-    let mut progress = nwg::ProgressBar::default();
-    nwg::ProgressBar::builder()
-        .range(0..1)
-        .position((MARGIN, 215))
-        .size((1060, 10))
-        .parent(&window)
-        .build(&mut progress)
-        .map_err(|err| format!("Không tạo được thanh tiến trình: {err}"))?;
-
-    let mut pages_caption = nwg::Label::default();
-    nwg::Label::builder()
-        .text("TỔNG SỐ TRANG")
-        .position((MARGIN, 240))
-        .size((220, 16))
-        .font(Some(&fonts.caption))
-        .parent(&window)
-        .build(&mut pages_caption)
-        .map_err(|err| format!("Không tạo được nhãn tổng số trang: {err}"))?;
-
-    let mut pages_value = nwg::Label::default();
-    nwg::Label::builder()
-        .text("0")
-        .position((MARGIN, 256))
-        .size((220, 30))
-        .font(Some(&fonts.value))
-        .parent(&window)
-        .build(&mut pages_value)
-        .map_err(|err| format!("Không tạo được giá trị tổng số trang: {err}"))?;
-
-    // One-line roll-up of the remaining totals under the big page count.
-    let mut stats_compact = nwg::Label::default();
-    nwg::Label::builder()
-        .text("")
-        .position((MARGIN, 288))
-        .size((300, 16))
-        .font(Some(&fonts.subtitle))
-        .parent(&window)
-        .build(&mut stats_compact)
-        .map_err(|err| format!("Không tạo được dòng tổng quan gọn: {err}"))?;
 
     let mut results_title = nwg::Label::default();
     nwg::Label::builder()
@@ -872,10 +823,6 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         scan_button,
         cancel_button,
         progress_label,
-        progress,
-        pages_caption,
-        pages_value,
-        stats_compact,
         results_title,
         results_hint,
         search_input,
@@ -969,55 +916,38 @@ fn layout(ui: &Ui, width: i32, height: i32, stats_collapsed: bool) {
     ui.cancel_button.set_position(width - MARGIN - 90, 151);
 
     ui.progress_label.set_size(full_width as u32, 18);
-    ui.progress.set_size(full_width as u32, 10);
 
-    // Summary band, two columns: total pages plus a one-line roll-up of the
-    // other totals on the left; the selected file's insight card on the
-    // right. Collapsing hides the whole band to make room for the list.
-    ui.pages_caption.set_position(MARGIN, 240);
-    ui.pages_caption.set_size(300, 16);
-    ui.pages_value.set_position(MARGIN, 256);
-    ui.pages_value.set_size(300, 30);
-    ui.stats_compact.set_position(MARGIN, 288);
-    ui.stats_compact.set_size(300, 16);
-
-    let band_x = MARGIN + 320;
-    let band_width = (full_width - 320).max(200) as u32;
-    ui.detail_value.set_position(band_x, 240);
-    ui.detail_value.set_size(band_width, 20);
-    ui.detail_box.set_position(band_x, 262);
-    ui.detail_box.set_size(band_width, 50);
-    for control in [
-        &ui.pages_caption,
-        &ui.pages_value,
-        &ui.stats_compact,
-        &ui.detail_value,
-    ] {
-        control.set_visible(!stats_collapsed);
-    }
+    // Detail band: selected file on one line, insight card in the
+    // scrollable box below it. Collapsing hides the whole band so the
+    // result list below gets more room.
+    ui.detail_value.set_position(MARGIN, 212);
+    ui.detail_value.set_size(full_width as u32, 20);
+    ui.detail_box.set_position(MARGIN, 234);
+    ui.detail_box.set_size(full_width as u32, 56);
+    ui.detail_value.set_visible(!stats_collapsed);
     ui.detail_box.set_visible(!stats_collapsed);
 
-    ui.results_title.set_position(MARGIN, 318 - shift);
-    ui.search_input.set_position(MARGIN, 344 - shift);
+    ui.results_title.set_position(MARGIN, 314 - shift);
+    ui.search_input.set_position(MARGIN, 340 - shift);
     ui.search_input
         .set_size((full_width - 750).max(220) as u32, 26);
     let filter_x = MARGIN + (full_width - 750).max(220) + 10;
-    ui.errors_only_check.set_position(filter_x, 345 - shift);
+    ui.errors_only_check.set_position(filter_x, 341 - shift);
     ui.errors_only_check.set_size(170, 24);
-    ui.contrast_check.set_position(filter_x + 180, 345 - shift);
+    ui.contrast_check.set_position(filter_x + 180, 341 - shift);
     ui.contrast_check.set_size(210, 24);
     ui.collapse_button
-        .set_position(width - MARGIN - 480, 342 - shift);
+        .set_position(width - MARGIN - 480, 338 - shift);
     ui.collapse_button.set_size(130, 30);
     ui.compare_button
-        .set_position(width - MARGIN - 340, 342 - shift);
+        .set_position(width - MARGIN - 340, 338 - shift);
     ui.compare_button.set_size(200, 30);
     ui.stats_toggle
-        .set_position(width - MARGIN - 130, 342 - shift);
+        .set_position(width - MARGIN - 130, 338 - shift);
     ui.stats_toggle.set_size(130, 30);
 
     ui.results_hint
-        .set_position(width - MARGIN - 380, 318 - shift);
+        .set_position(width - MARGIN - 380, 314 - shift);
     ui.results_hint.set_size(380, 20);
 
     ui.list.set_position(MARGIN, list_top);
@@ -1401,9 +1331,6 @@ fn select_folder(ui: &Ui, state: &Rc<RefCell<AppState>>, selected: PathBuf) {
 
     clear_summary(ui);
     ui.results_hint.set_text("Chưa quét");
-    ui.progress.set_range(0..1);
-    ui.progress.set_pos(0);
-    ui.progress.set_state(nwg::ProgressBarState::Normal);
     ui.progress_label.set_text("Sẵn sàng quét thư mục đã chọn.");
     ui.status_label
         .set_text("Nhấn “Bắt đầu đếm” để quét thư mục này.");
@@ -1464,9 +1391,6 @@ fn start_scan(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     clear_summary(ui);
 
     ui.results_hint.set_text("Đang quét…");
-    ui.progress.set_range(0..1);
-    ui.progress.set_pos(0);
-    ui.progress.set_state(nwg::ProgressBarState::Normal);
     ui.progress_label.set_text("Đang tìm các tệp PDF…");
     ui.status_label.set_text("Đang quét thư mục…");
     set_scanning_ui(ui, true);
@@ -1643,8 +1567,6 @@ fn handle_update(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, update: S
     match update {
         ScanUpdate::Discovered { total } => {
             state.borrow_mut().progress_total = total;
-            ui.progress.set_range(0..total.max(1) as u32);
-            ui.progress.set_pos(0);
 
             if total == 0 {
                 ui.progress_label
@@ -1659,7 +1581,7 @@ fn handle_update(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, update: S
             }
         }
         ScanUpdate::FileScanned { done, total, file } => {
-            let (pages, a4_pages, size, ok, err) = {
+            let (pages, a4_pages, size, err) = {
                 let mut state = state.borrow_mut();
                 if state.scan_id != scan_id {
                     return;
@@ -1680,22 +1602,23 @@ fn handle_update(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, update: S
                     state.live_pages,
                     state.live_a4,
                     state.live_size,
-                    state.live_ok + state.live_err,
                     state.live_err,
                 )
             };
 
-            ui.progress.set_range(0..total.max(1) as u32);
-            ui.progress.set_pos(done as u32);
-            ui.progress_label
-                .set_text(&format!("Đang đếm: {done}/{total} tệp PDF…"));
+            ui.progress_label.set_text(&format!(
+                "Đang đếm: {done}/{total} tệp · {} trang · {} lỗi · {} · {} A4",
+                format_number(pages),
+                format_number(err as u64),
+                format_bytes(size),
+                format_a4(a4_pages)
+            ));
             ui.status_label.set_text(&format!(
                 "Đang xử lý: {}",
                 truncate(&file.relative_path, 96)
             ));
 
             insert_file_row(ui, state, done, &file);
-            set_summary_values(ui, pages, a4_pages, ok, err, size);
         }
     }
 }
@@ -2587,14 +2510,6 @@ fn finish_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, report: Sca
     pdf_tool::history::append_entry(&pdf_tool::history::HistoryEntry::from_report(&report));
 
     let total = state.borrow().progress_total.max(report.files.len());
-    ui.progress.set_range(0..total.max(1) as u32);
-    ui.progress
-        .set_pos(report.files.len().min(u32::MAX as usize) as u32);
-    ui.progress.set_state(if report.cancelled {
-        nwg::ProgressBarState::Paused
-    } else {
-        nwg::ProgressBarState::Normal
-    });
 
     show_report(ui, &report);
     // Rebuild rows so an active filter or sort applies to the final result.
@@ -2612,10 +2527,13 @@ fn finish_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, report: Sca
         ));
     } else {
         ui.progress_label.set_text(&format!(
-            "Đã quét xong {} tệp PDF · {} thư mục · {} trang.",
+            "Đã quét xong {} tệp PDF · {} thư mục · {} trang · {} lỗi · {} · {} A4.",
             format_number(report.pdf_count() as u64),
             format_number(report.folder_count() as u64),
-            format_number(report.total_pages())
+            format_number(report.total_pages()),
+            format_number(report.error_count() as u64),
+            format_bytes(report.total_size()),
+            format_a4(report.total_a4_pages())
         ));
     }
 
@@ -2668,7 +2586,6 @@ fn fail_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, error: &str) 
             .as_ref()
             .is_some_and(|path| path.is_dir()),
     );
-    ui.progress.set_state(nwg::ProgressBarState::Error);
     ui.progress_label.set_text("Quá trình quét dừng do lỗi.");
     ui.status_label.set_text(&format!("Lỗi: {error}"));
     nwg::modal_error_message(ui.window.handle, "PDF Tool", error);
@@ -2682,33 +2599,15 @@ fn join_worker(state: &Rc<RefCell<AppState>>) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* Summary labels                                                            */
+/* One-line summary in the progress label                                    */
 /* ------------------------------------------------------------------------- */
 
-fn set_summary_values(ui: &Ui, pages: u64, a4_pages: f64, files: usize, errors: usize, size: u64) {
-    ui.pages_value.set_text(&format_number(pages));
-    ui.stats_compact.set_text(&format!(
-        "{} tệp · {} lỗi · {} · {} A4",
-        format_number(files as u64),
-        format_number(errors as u64),
-        format_bytes(size),
-        format_a4(a4_pages)
-    ));
-}
-
+/// Live totals line shown while scanning.
 fn clear_summary(ui: &Ui) {
-    set_summary_values(ui, 0, 0.0, 0, 0, 0);
+    ui.progress_label.set_text("");
 }
 
 fn show_report(ui: &Ui, report: &ScanReport) {
-    set_summary_values(
-        ui,
-        report.total_pages(),
-        report.total_a4_pages(),
-        report.pdf_count(),
-        report.error_count(),
-        report.total_size(),
-    );
     ui.results_hint.set_text(&format!(
         "{} tệp · {} thư mục · {} trang · {} A4",
         format_number(report.pdf_count() as u64),
