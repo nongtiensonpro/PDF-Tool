@@ -31,6 +31,7 @@ use winapi::um::winuser::{
     VK_F5, VK_RETURN, WM_GETDLGCODE, WM_KEYDOWN, WM_NOTIFY, WM_NULL, WM_PAINT,
 };
 
+use pdf_tool::insight::DocumentInsight;
 use pdf_tool::report::{write_csv_report, write_html_report, VERSION};
 use pdf_tool::scan::{folder_display_name, scan_folder, FileReport, ScanReport, ScanUpdate};
 use pdf_tool::settings::{self, Settings, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH};
@@ -40,7 +41,7 @@ const WINDOW_TITLE: &str = "PDF Tool – Đếm số trang PDF";
 const MARGIN: i32 = 20;
 const BOTTOM_BUTTONS_WIDTH: i32 = 411;
 const LIST_TOP: i32 = 352;
-const LIST_BOTTOM_SPACE: i32 = 142;
+const LIST_BOTTOM_SPACE: i32 = 162;
 const RULE_Y: i32 = 80;
 const RULE_COLOR: [u8; 3] = [220, 227, 232];
 
@@ -125,6 +126,7 @@ fn colorref(color: [u8; 3]) -> u32 {
 const MENU_OPEN_FILE: usize = 1;
 const MENU_OPEN_CONTAINING_FOLDER: usize = 2;
 const MENU_COPY_PATH: usize = 3;
+const MENU_INSIGHT: usize = 4;
 
 fn to_wide(text: &OsStr) -> Vec<u16> {
     text.encode_wide().chain(std::iter::once(0)).collect()
@@ -242,6 +244,9 @@ fn show_row_menu(owner: nwg::ControlHandle, path: &Path) {
             folder.as_ptr(),
         );
         AppendMenuW(menu, MF_STRING, MENU_COPY_PATH, copy.as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+        let insight = to_wide(OsStr::new("Xem thông tin & tóm tắt PDF"));
+        AppendMenuW(menu, MF_STRING, MENU_INSIGHT, insight.as_ptr());
         SetMenuDefaultItem(menu, MENU_OPEN_FILE as u32, 0);
 
         let mut point = zeroed();
@@ -283,9 +288,152 @@ fn show_row_menu(owner: nwg::ControlHandle, path: &Path) {
                     "Không sao chép được đường dẫn vào bộ nhớ tạm.",
                 );
             }
+            MENU_INSIGHT => show_insight(owner, path.to_path_buf()),
             _ => {}
         }
     }
+}
+
+/// Opens the offline "PDF info & summary" dialog. Extraction happens on a
+/// background thread and is delivered through a `Notice`, so the dialog
+/// never blocks the UI while a large book is being read.
+fn show_insight(owner: nwg::ControlHandle, path: PathBuf) {
+    use std::sync::mpsc;
+
+    let mut dialog = nwg::Window::default();
+    nwg::Window::builder()
+        .size((700, 600))
+        .position((220, 120))
+        .title("Thông tin & tóm tắt PDF")
+        .parent(Some(&owner))
+        .build(&mut dialog)
+        .expect("tạo cửa sổ thông tin");
+
+    let mut dialog_font = nwg::Font::default();
+    nwg::Font::builder()
+        .family("Segoe UI")
+        .size(18)
+        .build(&mut dialog_font)
+        .expect("font thông tin");
+
+    let mut body = nwg::TextBox::default();
+    nwg::TextBox::builder()
+        .text("Đang đọc nội dung PDF…")
+        .position((12, 12))
+        .size((660, 540))
+        .readonly(true)
+        .font(Some(&dialog_font))
+        .parent(&dialog)
+        .build(&mut body)
+        .expect("hộp nội dung thông tin");
+
+    let mut notice = nwg::Notice::default();
+    nwg::Notice::builder()
+        .parent(&dialog)
+        .build(&mut notice)
+        .expect("bộ nhận thông tin");
+
+    let (sender, receiver) = mpsc::channel::<Result<pdf_tool::insight::DocumentInsight, String>>();
+    let notice_sender = notice.sender();
+    std::thread::spawn(move || {
+        let result = pdf_tool::insight::analyze_pdf(&path);
+        let _ = sender.send(result);
+        notice_sender.notice();
+    });
+
+    let closed = Rc::new(Cell::new(false));
+    let closed_flag = Rc::clone(&closed);
+    let receiver_cell = Rc::new(receiver);
+    let body_ref = Rc::new(body);
+    let body_for_handler = Rc::clone(&body_ref);
+    let handler =
+        nwg::full_bind_event_handler(&dialog.handle, move |evt, _data, _handle| match evt {
+            // The dialog owns a single Notice, exactly like the main
+            // window, so no handle guard is needed.
+            Event::OnNotice => {
+                if let Ok(result) = receiver_cell.try_recv() {
+                    let text = match result {
+                        Ok(insight) => format_insight(&insight),
+                        Err(err) => format!("Không đọc được nội dung PDF:\n{err}"),
+                    };
+                    body_for_handler.set_text_unix2dos(&text);
+                }
+            }
+            Event::OnWindowClose => closed_flag.set(true),
+            _ => {}
+        });
+
+    dialog.set_visible(true);
+    // Pump messages manually: NWG's threaded dispatch loop only returns on
+    // application quit, which would trap this function after the dialog is
+    // closed. Checking `closed` each turn lets the dialog close cleanly.
+    use std::mem;
+    use winapi::um::winuser::{DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE};
+    while !closed.get() {
+        unsafe {
+            let mut msg: MSG = mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    nwg::unbind_event_handler(&handler);
+}
+
+/// Renders the insight card as plain text for the dialog.
+fn format_insight(insight: &pdf_tool::insight::DocumentInsight) -> String {
+    let mut out = String::new();
+    let line = |out: &mut String, label: &str, value: Option<&String>| {
+        if let Some(value) = value.filter(|v| !v.is_empty()) {
+            out.push_str(&format!("{label}: {value}\n"));
+        }
+    };
+    line(&mut out, "Tiêu đề", insight.title.as_ref());
+    line(&mut out, "Tác giả", insight.author.as_ref());
+    line(&mut out, "Chủ đề (metadata)", insight.subject.as_ref());
+    line(&mut out, "Phần mềm tạo", insight.creator.as_ref());
+    line(&mut out, "Phần mềm xuất", insight.producer.as_ref());
+    line(&mut out, "Ngày tạo", insight.creation_date.as_ref());
+    line(&mut out, "Ngày sửa", insight.mod_date.as_ref());
+    if insight.title.is_none() {
+        if let Some(title) = &insight.detected_title {
+            out.push_str(&format!("Tiêu đề (nhận dạng từ chữ lớn): {title}\n"));
+        }
+    }
+    if !insight.keywords.is_empty() {
+        out.push_str(&format!(
+            "Từ khóa (metadata): {}\n",
+            insight.keywords.join(", ")
+        ));
+    }
+    out.push_str(&format!(
+        "\nSố trang: {} · trang có chữ: {} · số từ trích được: {}\n",
+        insight.total_pages, insight.pages_with_text, insight.word_count
+    ));
+    out.push_str(&format!("\nTỆP NÀY NÓI VỀ GÌ?\n{}\n", insight.about));
+    if !insight.keywords_from_text.is_empty() {
+        let terms: Vec<String> = insight
+            .keywords_from_text
+            .iter()
+            .map(|(word, count)| format!("{word} ({count})"))
+            .collect();
+        out.push_str(&format!("\nTỪ KHÓA NỔI BẬT\n{}\n", terms.join(", ")));
+    }
+    if !insight.summary.is_empty() {
+        out.push_str("\nTÓM TẮT NỘI DUNG (câu trích tiêu biểu)\n");
+        for (index, sentence) in insight.summary.iter().enumerate() {
+            out.push_str(&format!("{}. {}\n", index + 1, sentence));
+        }
+    }
+    if !insight.outline.is_empty() {
+        out.push_str("\nMỤC LỤC / BOOKMARK\n");
+        for title in insight.outline.iter().take(20) {
+            out.push_str(&format!("• {title}\n"));
+        }
+    }
+    out
 }
 
 /// Selects a single row in the ListView (used before showing its context menu).
@@ -489,9 +637,13 @@ struct Ui {
     contrast_check: nwg::CheckBox,
     collapse_button: nwg::Button,
     compare_button: nwg::Button,
+    insight_button: nwg::Button,
     detail_caption: nwg::Label,
     detail_value: nwg::Label,
     detail_path: nwg::Label,
+    /// Compact "what is it about" line shown under the path for a single
+    /// selected file. Filled asynchronously by the insight worker.
+    detail_about: nwg::Label,
     list: nwg::ListView,
     status_label: nwg::Label,
     open_button: nwg::Button,
@@ -802,6 +954,16 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .map_err(|err| format!("Không tạo được nút so sánh: {err}"))?;
     compare_button.set_enabled(false);
 
+    let mut insight_button = nwg::Button::default();
+    nwg::Button::builder()
+        .text("Thông tin PDF")
+        .position((1080, 316))
+        .size((120, 30))
+        .parent(&window)
+        .build(&mut insight_button)
+        .map_err(|err| format!("Không tạo được nút thông tin: {err}"))?;
+    insight_button.set_enabled(false);
+
     let mut collapse_button = nwg::Button::default();
     nwg::Button::builder()
         .text("Thu gọn hết")
@@ -914,6 +1076,16 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .build(&mut detail_path)
         .map_err(|err| format!("Không tạo được dòng đường dẫn chi tiết: {err}"))?;
 
+    let mut detail_about = nwg::Label::default();
+    nwg::Label::builder()
+        .text("")
+        .position((MARGIN, 656))
+        .size((640, 16))
+        .font(Some(&fonts.subtitle))
+        .parent(&window)
+        .build(&mut detail_about)
+        .map_err(|err| format!("Không tạo được dòng tóm tắt chi tiết: {err}"))?;
+
     // Embedded icon for the title bar and the taskbar. Failures are
     // non-fatal: the window simply keeps the default system icon.
     let app_icon = match nwg::Icon::from_bin(include_bytes!("../assets/app.ico")) {
@@ -957,9 +1129,11 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         contrast_check,
         collapse_button,
         compare_button,
+        insight_button,
         detail_caption,
         detail_value,
         detail_path,
+        detail_about,
         list,
         status_label,
         open_button,
@@ -1077,10 +1251,12 @@ fn layout(ui: &Ui, width: i32, height: i32) {
     ui.errors_only_check.set_size(170, 24);
     ui.contrast_check.set_position(filter_x + 180, 319);
     ui.contrast_check.set_size(210, 24);
-    ui.collapse_button.set_position(width - MARGIN - 340, 316);
+    ui.collapse_button.set_position(width - MARGIN - 480, 316);
     ui.collapse_button.set_size(130, 30);
-    ui.compare_button.set_position(width - MARGIN - 200, 316);
+    ui.compare_button.set_position(width - MARGIN - 340, 316);
     ui.compare_button.set_size(200, 30);
+    ui.insight_button.set_position(width - MARGIN - 130, 316);
+    ui.insight_button.set_size(130, 30);
 
     ui.results_hint.set_position(width - MARGIN - 380, 292);
     ui.results_hint.set_size(380, 20);
@@ -1115,12 +1291,14 @@ fn layout(ui: &Ui, width: i32, height: i32) {
     // Selection details panel sits right above the bottom bar so the
     // selected file or folder totals are always visible.
     let detail_width = (buttons_x - MARGIN - 12).max(200) as u32;
-    ui.detail_caption.set_position(MARGIN, bottom_y - 58);
+    ui.detail_caption.set_position(MARGIN, bottom_y - 76);
     ui.detail_caption.set_size(detail_width, 14);
-    ui.detail_value.set_position(MARGIN, bottom_y - 44);
+    ui.detail_value.set_position(MARGIN, bottom_y - 62);
     ui.detail_value.set_size(detail_width, 22);
-    ui.detail_path.set_position(MARGIN, bottom_y - 22);
+    ui.detail_path.set_position(MARGIN, bottom_y - 40);
     ui.detail_path.set_size(detail_width, 16);
+    ui.detail_about.set_position(MARGIN, bottom_y - 22);
+    ui.detail_about.set_size(detail_width, 16);
 
     ui.open_button.set_position(buttons_x, bottom_y);
     ui.html_button.set_position(buttons_x + 128, bottom_y);
@@ -1176,6 +1354,18 @@ struct AppState {
     normal_width: i32,
     normal_height: i32,
     maximized: bool,
+    /// Compact inline insights, keyed by file path. Filled on demand so
+    /// revisiting a file is instant.
+    insight_cache: std::collections::HashMap<PathBuf, Rc<DocumentInsight>>,
+    /// Request generation: bumped on every selection change so late
+    /// background results for an older selection are ignored.
+    insight_gen: u64,
+    /// File the pending insight request belongs to, if any.
+    insight_path: Option<PathBuf>,
+    /// Job queue of the single background insight worker (spawned lazily).
+    insight_tx: Option<Sender<InsightRequest>>,
+    /// Finished insight reads, drained on `Event::OnNotice`.
+    insight_rx: Option<Rc<RefCell<Receiver<InsightDone>>>>,
 }
 
 impl AppState {
@@ -1212,9 +1402,19 @@ impl AppState {
             normal_width,
             normal_height,
             maximized: settings.maximized,
+            insight_cache: std::collections::HashMap::new(),
+            insight_gen: 0,
+            insight_path: None,
+            insight_tx: None,
+            insight_rx: None,
         }
     }
 }
+
+/// A background insight job: `(request generation, file to read)`.
+type InsightRequest = (u64, PathBuf);
+/// A finished insight read: `(request generation, file, outcome)`.
+type InsightDone = (u64, PathBuf, Result<DocumentInsight, String>);
 
 enum WorkerMessage {
     Update { scan_id: u64, update: ScanUpdate },
@@ -1267,6 +1467,7 @@ fn handle_event(
         }
         Event::OnNotice => {
             drain_messages(ui, state, receiver);
+            drain_insight(ui, state);
         }
         Event::OnButtonClick => {
             if handle == ui.choose_button.handle {
@@ -1285,6 +1486,8 @@ fn handle_event(
                 toggle_collapse_all(ui, state);
             } else if handle == ui.compare_button.handle {
                 compare_with_previous(ui, state);
+            } else if handle == ui.insight_button.handle {
+                open_insight_for_selection(ui, state);
             } else if handle == ui.errors_only_check.handle {
                 let checked = ui.errors_only_check.check_state() == nwg::CheckBoxState::Checked;
                 state.borrow_mut().errors_only = checked;
@@ -1624,6 +1827,7 @@ fn set_scanning_ui(ui: &Ui, scanning: bool) {
     ui.html_button.set_enabled(false);
     ui.csv_button.set_enabled(false);
     ui.compare_button.set_enabled(false);
+    ui.insight_button.set_enabled(false);
     ui.open_button.set_enabled(false);
 }
 
@@ -1742,11 +1946,11 @@ fn handle_update(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, update: S
 }
 
 fn clear_rows(ui: &Ui, state: &Rc<RefCell<AppState>>) {
-    let state = state.borrow();
-    state.row_styles.borrow_mut().clear();
-    state.row_paths.borrow_mut().clear();
-    state.row_files.borrow_mut().clear();
-    drop(state);
+    let borrowed = state.borrow();
+    borrowed.row_styles.borrow_mut().clear();
+    borrowed.row_paths.borrow_mut().clear();
+    borrowed.row_files.borrow_mut().clear();
+    drop(borrowed);
 
     if let Some(list_handle) = ui.list.handle.hwnd() {
         clear_groups(list_handle);
@@ -1756,7 +1960,7 @@ fn clear_rows(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     ui.list.clear();
     ui.list.set_redraw(true);
     ui.list.invalidate();
-    reset_detail_panel(ui);
+    reset_detail_panel(ui, state);
 }
 
 /// Text shown in the selection details panel, computed from the currently
@@ -1830,6 +2034,8 @@ fn detail_summary(selected: &[&FileReport]) -> (String, String) {
 }
 
 /// Refreshes the selection details panel from the ListView selection.
+/// A single selected file also gets the compact "what is it about" line:
+/// served from the cache when available, otherwise read in the background.
 fn update_detail_panel(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     let files = state.borrow().row_files.borrow().clone();
     let selected: Vec<usize> = ui.list.selected_items();
@@ -1840,12 +2046,116 @@ fn update_detail_panel(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     let (value, path) = detail_summary(&selected_files);
     ui.detail_value.set_text(&truncate(&value, 160));
     ui.detail_path.set_text(&truncate(&path, 200));
+
+    let single_path: Option<PathBuf> = if selected_files.len() == 1 && selected_files[0].success() {
+        Some(selected_files[0].path.clone())
+    } else {
+        None
+    };
+    ensure_insight_worker(ui, state);
+
+    let mut borrowed = state.borrow_mut();
+    borrowed.insight_gen = borrowed.insight_gen.wrapping_add(1);
+    let gen = borrowed.insight_gen;
+    borrowed.insight_path = single_path.clone();
+    if let Some(path) = single_path {
+        if let Some(cached) = borrowed.insight_cache.get(&path) {
+            let text = compact_about(&Ok(Rc::clone(cached)));
+            drop(borrowed);
+            ui.detail_about.set_text(&text);
+        } else if let Some(tx) = borrowed.insight_tx.clone() {
+            drop(borrowed);
+            ui.detail_about.set_text("▸ Đang đọc nội dung…");
+            let _ = tx.send((gen, path));
+        } else {
+            drop(borrowed);
+            ui.detail_about.set_text("");
+        }
+    } else {
+        drop(borrowed);
+        ui.detail_about.set_text("");
+    }
 }
 
-fn reset_detail_panel(ui: &Ui) {
+/// One-line insight text for the compact panel. Pure so it stays testable.
+fn compact_about(result: &Result<Rc<DocumentInsight>, String>) -> String {
+    match result {
+        Ok(insight) if insight.is_textual() => format!("▸ {}", truncate(&insight.about, 150)),
+        Ok(_) => "▸ Không có lớp chữ (bản scan/ảnh)".to_string(),
+        Err(_) => "▸ Không đọc được nội dung".to_string(),
+    }
+}
+
+/// Starts the single background insight worker on first use. It reads one
+/// file at a time (newest request first) and wakes the UI per result.
+fn ensure_insight_worker(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    if state.borrow().insight_tx.is_some() {
+        return;
+    }
+    let (job_tx, job_rx) = mpsc::channel::<InsightRequest>();
+    let (done_tx, done_rx) = mpsc::channel::<InsightDone>();
+    let notice = ui.notice.sender();
+    std::thread::Builder::new()
+        .name("pdf-tool-insight".to_string())
+        .spawn(move || {
+            while let Ok(mut job) = job_rx.recv() {
+                // Skip stale requests; only the newest selection matters.
+                while let Ok(newer) = job_rx.try_recv() {
+                    job = newer;
+                }
+                let (gen, path) = job;
+                let result = pdf_tool::insight::analyze_pdf_with_limit(&path, 40);
+                let _ = done_tx.send((gen, path, result));
+                notice.notice();
+            }
+        })
+        .ok();
+    let mut borrowed = state.borrow_mut();
+    borrowed.insight_tx = Some(job_tx);
+    borrowed.insight_rx = Some(Rc::new(RefCell::new(done_rx)));
+}
+
+/// Applies finished background insight reads to the compact panel,
+/// ignoring results for selections that already moved on.
+fn drain_insight(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let receiver = state.borrow().insight_rx.clone();
+    let Some(receiver) = receiver else {
+        return;
+    };
+    let pending: Vec<InsightDone> = receiver.borrow().try_iter().collect();
+    for (gen, path, result) in pending {
+        // Wrap once on the UI thread: `Rc` must never cross threads.
+        let result = result.map(Rc::new);
+        let still_current = {
+            let mut borrowed = state.borrow_mut();
+            if gen != borrowed.insight_gen || borrowed.insight_path.as_ref() != Some(&path) {
+                continue;
+            }
+            if let Ok(insight) = &result {
+                borrowed
+                    .insight_cache
+                    .insert(path.clone(), Rc::clone(insight));
+            }
+            let files = borrowed.row_files.borrow().clone();
+            let selected: Vec<usize> = ui.list.selected_items();
+            selected.len() == 1 && files.get(selected[0]).is_some_and(|file| file.path == path)
+        };
+        if still_current {
+            ui.detail_about.set_text(&compact_about(&result));
+        }
+    }
+}
+
+fn reset_detail_panel(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    {
+        let mut borrowed = state.borrow_mut();
+        borrowed.insight_gen = borrowed.insight_gen.wrapping_add(1);
+        borrowed.insight_path = None;
+    }
     let (value, path) = detail_summary(&[]);
     ui.detail_value.set_text(&value);
     ui.detail_path.set_text(&path);
+    ui.detail_about.set_text("");
 }
 
 fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &FileReport) {
@@ -2188,6 +2498,21 @@ fn sort_by_column(ui: &Ui, state: &Rc<RefCell<AppState>>, column: usize) {
     refresh_list(ui, state);
 }
 
+/// Opens the insight dialog for the first selected row (if any).
+fn open_insight_for_selection(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let paths = state.borrow().row_paths.borrow().clone();
+    let selected = ui.list.selected_items();
+    if let Some(path) = selected.first().and_then(|index| paths.get(*index)) {
+        show_insight(ui.window.handle, path.clone());
+    } else {
+        nwg::modal_info_message(
+            ui.window.handle,
+            "PDF Tool",
+            "Hãy chọn một tệp PDF trong bảng rồi nhấn nút này để xem thông tin và tóm tắt.",
+        );
+    }
+}
+
 fn compare_with_previous(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     let (current, previous) = {
         let state = state.borrow();
@@ -2440,6 +2765,7 @@ fn finish_scan(ui: &Ui, state: &Rc<RefCell<AppState>>, scan_id: u64, report: Sca
     ui.html_button.set_enabled(true);
     ui.csv_button.set_enabled(true);
     ui.compare_button.set_enabled(has_previous);
+    ui.insight_button.set_enabled(true);
     ui.open_button.set_enabled(report.folder.is_dir());
 
     // Persist history (best effort; a failure never blocks the UI).
@@ -2861,6 +3187,33 @@ mod tests {
         assert!(value.contains("1 lỗi"));
         assert!(detail.contains("a.pdf"));
         assert!(detail.contains("b.pdf"));
+    }
+
+    #[test]
+    fn compact_about_stays_on_one_short_line() {
+        let textual = Rc::new(DocumentInsight {
+            about: "Tài liệu về X. Chủ đề nổi bật: a, b.".to_string(),
+            word_count: 42,
+            has_text: true,
+            ..DocumentInsight::default()
+        });
+        let line = compact_about(&Ok(textual));
+        assert!(line.starts_with("▸ "));
+        assert!(line.contains("Tài liệu về X"));
+
+        let long = Rc::new(DocumentInsight {
+            about: "y".repeat(400),
+            word_count: 400,
+            has_text: true,
+            ..DocumentInsight::default()
+        });
+        assert!(compact_about(&Ok(long)).chars().count() <= 160);
+
+        let scanned = Rc::new(DocumentInsight::default());
+        assert!(compact_about(&Ok(scanned)).contains("scan"));
+
+        let failed: Result<Rc<DocumentInsight>, String> = Err("hỏng".to_string());
+        assert!(compact_about(&failed).contains("Không đọc được"));
     }
 
     #[test]

@@ -19,6 +19,11 @@
   hiển thị nổi bật tên thư mục, đường dẫn đầy đủ và cây cấu trúc thư mục.
 - Ghi nhớ thư mục gần nhất, kích thước cửa sổ và các tuỳ chọn giữa các lần mở.
 - Chế độ dòng lệnh (`--scan`) để chạy tự động theo lịch hoặc từ script.
+- **Đọc nội dung PDF hoàn toàn cục bộ** (không mạng, không OCR): trích văn bản
+  qua bản đồ `ToUnicode` của từng font, metadata (tiêu đề, tác giả, phần mềm
+  tạo, ngày tạo/sửa), mục lục/bookmark, từ khóa nổi bật và **tóm tắt trích
+  xuất** cho biết tệp nói về gì. Chọn một tệp rồi nhấn nút **Thông tin PDF**
+  (hoặc chuột phải → *Xem thông tin & tóm tắt PDF*).
 
 ## Tải bản phát hành
 
@@ -157,9 +162,11 @@ còn dải chú thích nào vì màu sắc và ký hiệu nhóm đã tự giải
 
 Nhấn vào một hàng để xem chi tiết ngay dưới bảng (**CHI TIẾT MỤC ĐANG CHỌN**:
 tên tệp, số trang, A4, dung lượng, đường dẫn đầy đủ, phiên bản PDF, khổ trang).
-Giữ `Ctrl` (hoặc `Shift`) để bôi đen nhiều tệp — panel sẽ cộng dồn tổng số
-trang/A4/dung lượng của đúng vùng đang chọn. Chi tiết của cả thư mục nằm ngay
-trên tiêu đề nhóm (tên in hoa + số trang/tệp/A4/dung lượng).
+Chọn đúng một tệp PDF còn hiện thêm dòng `▸ …` tóm tắt siêu gọn — tệp nói
+về gì — được trích ngầm dưới nền rồi lưu đệm, nên click qua lại giữa các tệp
+gần như hiện ngay. Giữ `Ctrl` (hoặc `Shift`) để bôi đen nhiều tệp — panel sẽ
+cộng dồn tổng số trang/A4/dung lượng của đúng vùng đang chọn. Chi tiết của cả
+thư mục nằm ngay trên tiêu đề nhóm (tên in hoa + số trang/tệp/A4/dung lượng).
 
 Nhấn **Thu gọn hết / Mở rộng hết** để thu gọn mọi nhóm (chỉ còn tiêu đề nhóm
 kèm tổng số trang của từng thư mục) khi cần nắm bắt nhanh, rồi mở rộng lại để
@@ -191,7 +198,16 @@ bằng dòng trống để dễ đọc trong Excel. Báo cáo JSON (`--json`) d�
 ổn định để script đọc trực tiếp (xem `pdf-tool.exe --help`).
 
 PDF được đọc cục bộ bằng thư viện Rust `pdf`; ứng dụng không tải tệp lên mạng
-và không dùng OCR.
+và không dùng OCR. Module `insight` trích văn bản và tóm tắt bằng thuật toán
+trích xuất câu tiêu biểu (tần suất từ khóa + vị trí mở đầu), **không phải mô
+hình ngôn ngữ** — câu tóm tắt luôn là câu gốc trong tài liệu.
+
+Để xem nhanh thông tin một tệp/thư mục từ dòng lệnh (không mở GUI):
+
+```powershell
+cargo run --release --example insight -- "C:\path\to\file.pdf"
+cargo run --release --example insight -- "C:\path\to\folder"
+```
 
 ## Giới hạn
 

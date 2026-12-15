@@ -6,6 +6,7 @@
 
 pub mod crash_log;
 pub mod history;
+pub mod insight;
 pub mod report;
 pub mod scan;
 pub mod settings;
