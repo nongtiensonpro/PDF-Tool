@@ -20,10 +20,9 @@
 - Ghi nhớ thư mục gần nhất, kích thước cửa sổ và các tuỳ chọn giữa các lần mở.
 - Chế độ dòng lệnh (`--scan`) để chạy tự động theo lịch hoặc từ script.
 - **Đọc nội dung PDF hoàn toàn cục bộ** (không mạng, không OCR): trích văn bản
-  qua bản đồ `ToUnicode` của từng font, metadata (tiêu đề, tác giả, phần mềm
-  tạo, ngày tạo/sửa), mục lục/bookmark, từ khóa nổi bật và **tóm tắt trích
-  xuất** cho biết tệp nói về gì. Chọn một tệp rồi nhấn nút **Thông tin PDF**
-  (hoặc chuột phải → *Xem thông tin & tóm tắt PDF*).
+  qua bản đồ `ToUnicode` của từng font, metadata, từ khóa nổi bật và **tóm tắt
+  trích xuất** cho biết tệp nói về gì. Chọn một tệp là thấy ngay trong hộp
+  chi tiết dưới bảng — không cần mở thêm cửa sổ nào.
 
 ## Tải bản phát hành
 
@@ -162,11 +161,15 @@ còn dải chú thích nào vì màu sắc và ký hiệu nhóm đã tự giải
 
 Nhấn vào một hàng để xem chi tiết ngay dưới bảng (**CHI TIẾT MỤC ĐANG CHỌN**:
 tên tệp, số trang, A4, dung lượng, đường dẫn đầy đủ, phiên bản PDF, khổ trang).
-Chọn đúng một tệp PDF còn hiện thêm dòng `▸ …` tóm tắt siêu gọn — tệp nói
-về gì — được trích ngầm dưới nền rồi lưu đệm, nên click qua lại giữa các tệp
-gần như hiện ngay. Giữ `Ctrl` (hoặc `Shift`) để bôi đen nhiều tệp — panel sẽ
-cộng dồn tổng số trang/A4/dung lượng của đúng vùng đang chọn. Chi tiết của cả
-thư mục nằm ngay trên tiêu đề nhóm (tên in hoa + số trang/tệp/A4/dung lượng).
+Chọn đúng một tệp PDF, hộp cuộn bên dưới hiện đầy đủ: tệp nói về gì, từ khóa
+nổi bật và các câu tóm tắt tiêu biểu — được trích ngầm dưới nền rồi lưu đệm,
+nên click qua lại giữa các tệp gần như hiện ngay. Giữ `Ctrl` (hoặc `Shift`) để
+bôi đen nhiều tệp — panel sẽ cộng dồn tổng số trang/A4/dung lượng của đúng vùng
+đang chọn. Chi tiết của cả thư mục nằm ngay trên tiêu đề nhóm (tên in hoa +
+số trang/tệp/A4/dung lượng).
+
+Nút **Thu gọn ▲** ẩn dải 5 thẻ tổng quan phía trên để dành chỗ cho bảng kết
+quả; nhấn lại **Mở rộng ▼** để hiện ra.
 
 Nhấn **Thu gọn hết / Mở rộng hết** để thu gọn mọi nhóm (chỉ còn tiêu đề nhóm
 kèm tổng số trang của từng thư mục) khi cần nắm bắt nhanh, rồi mở rộng lại để
