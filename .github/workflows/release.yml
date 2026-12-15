@@ -1,0 +1,67 @@
+name: Release
+
+# Tạo bản phát hành đầy đủ: đẩy tag `v*` (ví dụ `v0.1.0`) lên GitHub,
+# workflow sẽ kiểm tra, build, đóng gói ZIP portable và đăng GitHub Release.
+#
+#   git tag v0.1.0
+#   git push origin v0.1.0
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    name: build + package + publish
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (GNU toolchain, same as local dev)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.98.0-x86_64-pc-windows-gnu
+          targets: x86_64-pc-windows-gnu
+          components: rustfmt, clippy
+
+      - name: Cache cargo registry
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format check
+        run: cargo fmt -- --check
+
+      - name: Clippy (warnings deny)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Unit + integration tests
+        run: cargo test
+
+      - name: Package portable ZIP
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1
+
+      - name: Write SHA256 checksums
+        run: >
+          Get-ChildItem dist/*.zip | ForEach-Object {
+            $hash = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower();
+            "$hash  $($_.Name)"
+          } | Set-Content dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          body: |
+            ## PDF Tool (Windows 64-bit, portable)
+            - Giải nén ZIP và chạy `pdf-tool.exe` — không cần cài đặt, không cần mạng.
+            - Lần chạy đầu tạo `%APPDATA%\PDF Tool\settings.json`; báo cáo HTML/CSV/JSON ghi cạnh thư mục được quét.
+            - Kiểm tra toàn vẹn file: `certutil -hashfile PDF-Tool-*.zip SHA256` rồi đối chiếu với `SHA256SUMS.txt`.

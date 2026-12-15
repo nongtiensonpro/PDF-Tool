@@ -1,7 +1,6 @@
 ﻿# PDF Tool
 
 Ứng dụng desktop Windows (Rust, Win32 gốc qua `native-windows-gui`) dùng để:
-
 - Chọn một thư mục chứa PDF (hoặc kéo-thả thư mục vào cửa sổ).
 - Đếm số trang của từng tệp PDF (có thể quét cả thư mục con), quét song song tối
   đa 4 luồng và tự bỏ qua tệp quá 30 giây để không bao giờ treo ứng dụng.
@@ -20,6 +19,19 @@
   hiển thị nổi bật tên thư mục, đường dẫn đầy đủ và cây cấu trúc thư mục.
 - Ghi nhớ thư mục gần nhất, kích thước cửa sổ và các tuỳ chọn giữa các lần mở.
 - Chế độ dòng lệnh (`--scan`) để chạy tự động theo lịch hoặc từ script.
+
+## Tải bản phát hành
+
+Vào mục **Releases** của repo GitHub để tải ZIP portable mới nhất
+(`PDF-Tool-vX.Y.Z-win64.zip`): giải nén và chạy `pdf-tool.exe`, không cần cài đặt.
+
+Kiểm tra toàn vẹn file sau khi tải:
+
+```powershell
+certutil -hashfile PDF-Tool-v0.1.0-win64.zip SHA256
+```
+
+rồi đối chiếu với `SHA256SUMS.txt` đính kèm trong release.
 
 ## Yêu cầu
 
