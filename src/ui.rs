@@ -40,7 +40,7 @@ use pdf_tool::util::{format_a4, format_bytes, format_number, format_system_time_
 const WINDOW_TITLE: &str = "PDF Tool – Đếm số trang PDF";
 const MARGIN: i32 = 20;
 const BOTTOM_BUTTONS_WIDTH: i32 = 411;
-const LIST_TOP: i32 = 380;
+const LIST_TOP: i32 = 308;
 const LIST_BOTTOM_SPACE: i32 = 76;
 const RULE_Y: i32 = 80;
 const RULE_COLOR: [u8; 3] = [220, 227, 232];
@@ -549,10 +549,10 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
 
     let mut folder_label = nwg::Label::default();
     nwg::Label::builder()
-        .text("Thư mục cần quét")
-        .position((MARGIN, 93))
-        .size((300, 18))
-        .font(Some(&fonts.section))
+        .text("Thư mục:")
+        .position((MARGIN, 110))
+        .size((60, 22))
+        .font(Some(&fonts.subtitle))
         .parent(&window)
         .build(&mut folder_label)
         .map_err(|err| format!("Không tạo được nhãn thư mục: {err}"))?;
@@ -562,17 +562,17 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .text("")
         .placeholder_text(Some("Chưa chọn thư mục nào"))
         .readonly(true)
-        .position((MARGIN, 112))
-        .size((840, 30))
+        .position((MARGIN + 68, 108))
+        .size((420, 26))
         .parent(&window)
         .build(&mut folder_input)
         .map_err(|err| format!("Không tạo được ô đường dẫn: {err}"))?;
 
     let mut choose_button = nwg::Button::default();
     nwg::Button::builder()
-        .text("Chọn thư mục…")
-        .position((870, 111))
-        .size((200, 32))
+        .text("Chọn…")
+        .position((520, 108))
+        .size((84, 26))
         .parent(&window)
         .build(&mut choose_button)
         .map_err(|err| format!("Không tạo được nút chọn thư mục: {err}"))?;
@@ -589,8 +589,8 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     nwg::CheckBox::builder()
         .text("Bao gồm tất cả thư mục con")
         .check_state(check_state(settings.recursive))
-        .position((MARGIN, 155))
-        .size((280, 24))
+        .position((640, 108))
+        .size((205, 26))
         .parent(&window)
         .build(&mut recursive_check)
         .map_err(|err| format!("Không tạo được tuỳ chọn quét: {err}"))?;
@@ -599,8 +599,8 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     nwg::CheckBox::builder()
         .text("Tự mở báo cáo HTML sau khi xuất")
         .check_state(check_state(settings.open_report_after_export))
-        .position((330, 155))
-        .size((390, 24))
+        .position((853, 108))
+        .size((245, 26))
         .parent(&window)
         .build(&mut auto_open_check)
         .map_err(|err| format!("Không tạo được tuỳ chọn mở báo cáo: {err}"))?;
@@ -608,8 +608,8 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     let mut scan_button = nwg::Button::default();
     nwg::Button::builder()
         .text("Bắt đầu đếm")
-        .position((818, 151))
-        .size((140, 34))
+        .position((818, 108))
+        .size((110, 26))
         .parent(&window)
         .build(&mut scan_button)
         .map_err(|err| format!("Không tạo được nút bắt đầu: {err}"))?;
@@ -617,8 +617,8 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     let mut cancel_button = nwg::Button::default();
     nwg::Button::builder()
         .text("Hủy")
-        .position((966, 151))
-        .size((90, 34))
+        .position((936, 108))
+        .size((64, 26))
         .parent(&window)
         .build(&mut cancel_button)
         .map_err(|err| format!("Không tạo được nút hủy: {err}"))?;
@@ -627,7 +627,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     let mut progress_label = nwg::Label::default();
     nwg::Label::builder()
         .text("Sẵn sàng. Hãy chọn một thư mục để bắt đầu.")
-        .position((MARGIN, 193))
+        .position((MARGIN, 140))
         .size((1000, 18))
         .parent(&window)
         .build(&mut progress_label)
@@ -778,7 +778,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     let mut detail_value = nwg::Label::default();
     nwg::Label::builder()
         .text("—")
-        .position((MARGIN, 616))
+        .position((MARGIN, 164))
         .size((640, 20))
         .font(Some(&fonts.section))
         .parent(&window)
@@ -790,8 +790,8 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     let mut detail_box = nwg::TextBox::default();
     nwg::TextBox::builder()
         .text("")
-        .position((MARGIN, 656))
-        .size((640, 60))
+        .position((MARGIN, 186))
+        .size((640, 52))
         .readonly(true)
         .font(Some(&fonts.subtitle))
         .parent(&window)
@@ -872,8 +872,8 @@ fn insert_columns(list: &nwg::ListView) {
     }
 }
 
-/// Pixels reclaimed for the result list when the summary band is hidden.
-const STATS_SHIFT: i32 = 88;
+/// Pixels reclaimed for the result list when the detail band is hidden.
+const STATS_SHIFT: i32 = 76;
 
 fn layout(ui: &Ui, width: i32, height: i32, stats_collapsed: bool) {
     let width = width.max(900);
@@ -905,49 +905,80 @@ fn layout(ui: &Ui, width: i32, height: i32, stats_collapsed: bool) {
     ));
     ui.window.invalidate();
 
-    let choose_width = 200;
-    let input_width = (full_width - choose_width - 8).max(260);
-    ui.folder_input.set_size(input_width as u32, 30);
-    ui.choose_button.set_position(MARGIN + input_width + 8, 111);
-    ui.choose_button.set_size(choose_width as u32, 32);
+    // One compact header row: label + path + small buttons. The path
+    // input flexes; everything else keeps a fixed compact width.
+    const HEADER_GAP: i32 = 8;
+    const CHOOSE_W: i32 = 84;
+    const RECURSIVE_W: i32 = 205;
+    const AUTO_OPEN_W: i32 = 245;
+    const SCAN_W: i32 = 110;
+    const CANCEL_W: i32 = 64;
+    const HEADER_FIXED: i32 = 60
+        + HEADER_GAP
+        + CHOOSE_W
+        + HEADER_GAP
+        + RECURSIVE_W
+        + HEADER_GAP
+        + AUTO_OPEN_W
+        + HEADER_GAP
+        + SCAN_W
+        + HEADER_GAP
+        + CANCEL_W;
+    ui.folder_label.set_position(MARGIN, 110);
+    ui.folder_label.set_size(60, 22);
+    let input_width = (full_width - HEADER_FIXED).max(140);
+    ui.folder_input.set_position(MARGIN + 68, 108);
+    ui.folder_input.set_size(input_width as u32, 26);
+    let mut header_x = MARGIN + 68 + input_width + HEADER_GAP;
+    ui.choose_button.set_position(header_x, 108);
+    ui.choose_button.set_size(CHOOSE_W as u32, 26);
+    header_x += CHOOSE_W + HEADER_GAP;
+    ui.recursive_check.set_position(header_x, 108);
+    ui.recursive_check.set_size(RECURSIVE_W as u32, 26);
+    header_x += RECURSIVE_W + HEADER_GAP;
+    ui.auto_open_check.set_position(header_x, 108);
+    ui.auto_open_check.set_size(AUTO_OPEN_W as u32, 26);
+    header_x += AUTO_OPEN_W + HEADER_GAP;
+    ui.scan_button.set_position(header_x, 108);
+    ui.scan_button.set_size(SCAN_W as u32, 26);
+    header_x += SCAN_W + HEADER_GAP;
+    ui.cancel_button.set_position(header_x, 108);
+    ui.cancel_button.set_size(CANCEL_W as u32, 26);
 
-    let scan_x = width - MARGIN - 90 - 8 - 140;
-    ui.scan_button.set_position(scan_x, 151);
-    ui.cancel_button.set_position(width - MARGIN - 90, 151);
-
+    ui.progress_label.set_position(MARGIN, 140);
     ui.progress_label.set_size(full_width as u32, 18);
 
     // Detail band: selected file on one line, insight card in the
     // scrollable box below it. Collapsing hides the whole band so the
     // result list below gets more room.
-    ui.detail_value.set_position(MARGIN, 212);
+    ui.detail_value.set_position(MARGIN, 164);
     ui.detail_value.set_size(full_width as u32, 20);
-    ui.detail_box.set_position(MARGIN, 234);
-    ui.detail_box.set_size(full_width as u32, 56);
+    ui.detail_box.set_position(MARGIN, 186);
+    ui.detail_box.set_size(full_width as u32, 52);
     ui.detail_value.set_visible(!stats_collapsed);
     ui.detail_box.set_visible(!stats_collapsed);
 
-    ui.results_title.set_position(MARGIN, 314 - shift);
-    ui.search_input.set_position(MARGIN, 340 - shift);
+    ui.results_title.set_position(MARGIN, 246 - shift);
+    ui.search_input.set_position(MARGIN, 272 - shift);
     ui.search_input
         .set_size((full_width - 750).max(220) as u32, 26);
     let filter_x = MARGIN + (full_width - 750).max(220) + 10;
-    ui.errors_only_check.set_position(filter_x, 341 - shift);
+    ui.errors_only_check.set_position(filter_x, 273 - shift);
     ui.errors_only_check.set_size(170, 24);
-    ui.contrast_check.set_position(filter_x + 180, 341 - shift);
+    ui.contrast_check.set_position(filter_x + 180, 273 - shift);
     ui.contrast_check.set_size(210, 24);
     ui.collapse_button
-        .set_position(width - MARGIN - 480, 338 - shift);
+        .set_position(width - MARGIN - 480, 266 - shift);
     ui.collapse_button.set_size(130, 30);
     ui.compare_button
-        .set_position(width - MARGIN - 340, 338 - shift);
+        .set_position(width - MARGIN - 340, 266 - shift);
     ui.compare_button.set_size(200, 30);
     ui.stats_toggle
-        .set_position(width - MARGIN - 130, 338 - shift);
+        .set_position(width - MARGIN - 130, 266 - shift);
     ui.stats_toggle.set_size(130, 30);
 
     ui.results_hint
-        .set_position(width - MARGIN - 380, 314 - shift);
+        .set_position(width - MARGIN - 380, 246 - shift);
     ui.results_hint.set_size(380, 20);
 
     ui.list.set_position(MARGIN, list_top);

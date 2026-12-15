@@ -92,15 +92,14 @@ tiếp. Mọi hoạt động đều offline, không gọi mạng.
 
 ## Cách dùng
 
-1. Nhấn **Chọn thư mục…** và chọn thư mục cần quét. Hộp thoại mở tại thư mục
-   đã chọn gần nhất (nếu có). Nếu đã truyền thư mục ở dòng lệnh, bước này có thể
-   bỏ qua. Lần mở sau, ứng dụng tự chọn lại thư mục đã quét gần nhất.
-   Cũng có thể **kéo-thả thư mục** (hoặc một tệp PDF) vào cửa sổ: thư mục sẽ được
-   chọn và quét ngay.
+1. Chọn thư mục cần quét: gõ đường dẫn hoặc nhấn **Chọn…**, cũng có thể
+   **kéo-thả thư mục** (hoặc một tệp PDF) vào cửa sổ — thư mục được chọn và
+   quét ngay. Hộp thoại mở tại thư mục đã chọn gần nhất (nếu có); lần mở sau,
+   ứng dụng tự chọn lại thư mục đã quét gần nhất.
 2. Giữ tuỳ chọn **Bao gồm tất cả thư mục con** nếu muốn quét đệ quy.
 3. Nhấn **Bắt đầu đếm** (hoặc nhấn **F5** để quét lại thư mục hiện tại). Có thể
    nhấn **Hủy** để dừng giữa chừng; kết quả đã quét vẫn được giữ lại và có thể
-   xuất báo cáo.
+   xuất báo cáo. Mọi nút nằm gọn trên cùng một hàng với ô đường dẫn.
 4. Nhấn **Xuất HTML** hoặc **Xuất CSV**. Tệp báo cáo được ghi vào chính thư mục
    vừa quét với tên dạng:
 
