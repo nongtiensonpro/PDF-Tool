@@ -138,8 +138,8 @@ fn scan_and_exports_flow_for_a_nested_folder() {
     let html = fs::read_to_string(&html_path).unwrap();
     assert_eq!(html, html_report(&report));
     assert!(html.contains("Tài liệu con"));
-    assert!(html.contains("THƯ MỤC CON · CẤP 1"));
-    assert!(html.contains("THƯ MỤC CON · CẤP 2"));
+    assert!(html.contains("THƯ MỤC ĐANG QUÉT"));
+    assert!(html.contains("THƯ MỤC BÊN TRONG"));
     assert!(html.contains("<details class=\"folder-group\""));
     assert!(html.contains("Nhấn vào tiêu đề nhóm để thu gọn"));
 
@@ -152,11 +152,11 @@ fn scan_and_exports_flow_for_a_nested_folder() {
     let csv = String::from_utf8(csv_bytes[3..].to_vec()).unwrap();
     assert_eq!(csv, csv_report(&report));
     assert!(csv.contains("\"TÓM TẮT THEO THƯ MỤC\""));
-    assert!(csv.contains("\"1\",\"Con\""));
+    assert!(csv.contains("\"1\",\"Bên trong\""));
     assert!(csv.contains("Tài liệu con"));
     assert!(csv.contains("\"CHI TIẾT THEO THƯ MỤC\""));
-    assert!(csv.contains("THƯ MỤC GỐC:"));
-    assert!(csv.contains("THƯ MỤC CON · CẤP 1:"));
+    assert!(csv.contains("THƯ MỤC ĐANG QUÉT:"));
+    assert!(csv.contains("THƯ MỤC BÊN TRONG:"));
     assert!(csv.contains("Tổng Tài liệu con:"));
     assert!(csv.contains("hong.pdf"));
     assert!(csv.contains("\"1.4\",\"Không\",\"A4\""));

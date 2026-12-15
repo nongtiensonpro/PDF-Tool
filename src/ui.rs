@@ -40,7 +40,7 @@ const WINDOW_TITLE: &str = "PDF Tool – Đếm số trang PDF";
 const MARGIN: i32 = 20;
 const BOTTOM_BUTTONS_WIDTH: i32 = 411;
 const LIST_TOP: i32 = 352;
-const LIST_BOTTOM_SPACE: i32 = 76;
+const LIST_BOTTOM_SPACE: i32 = 142;
 const RULE_Y: i32 = 80;
 const RULE_COLOR: [u8; 3] = [220, 227, 232];
 
@@ -68,14 +68,6 @@ const ERROR_INK: [u8; 3] = [138, 28, 19];
 /// stay the same so folder levels remain distinguishable by colour.
 const HIGH_CONTRAST_INK: [u8; 3] = [17, 17, 17];
 const HIGH_CONTRAST_ERROR_INK: [u8; 3] = [122, 20, 0];
-
-const LEGEND: [(&str, [u8; 3]); 5] = [
-    ("GỐC", ROOT_BG),
-    ("CẤP 1", LEVEL1_BG),
-    ("CẤP 2", LEVEL2_BG),
-    ("CẤP 3+", LEVEL3_BG),
-    ("LỖI", ERROR_BG),
-];
 
 /// Background/text colors for one row of the result list.
 #[derive(Clone, Copy)]
@@ -326,41 +318,35 @@ fn folder_key(file: &FileReport) -> Option<String> {
     file.relative_folder()
 }
 
-/// Short level badge shown in the folder column. The full folder name now
-/// lives in the group header instead of being repeated on every row.
-fn folder_cell(file: &FileReport) -> String {
-    match file.folder_depth() {
-        0 => "GỐC".to_string(),
-        depth => format!("CẤP {depth}"),
-    }
+/// Level dot shown in the folder column. The dot inherits the row's text
+/// colour (set per level by custom draw), so no level words are needed.
+fn folder_cell(_file: &FileReport) -> String {
+    "●".to_string()
 }
 
-/// Header text for a folder group: folder name plus its visible totals on
-/// one line. (The native subtitle line is unreliable across DPIs, so the
-/// totals live in the header itself.)
+/// Header text for a folder group: an icon, the folder name in capitals and
+/// its visible totals on one line. No level words — depth shows through the
+/// indentation and the connecting line.
 fn group_title(folder: &Option<String>, folder_name: &str, files: &[&FileReport]) -> String {
     let name = match folder {
-        None => folder_name.to_string(),
+        None => folder_name.to_uppercase(),
         Some(path) => {
             let leaf = path.rsplit('\\').next().unwrap_or(path);
             let depth = path.split('\\').filter(|part| !part.is_empty()).count();
-            format!("{}└─ {leaf}", "   ".repeat(depth.saturating_sub(1)))
+            format!(
+                "{}└─▣  {}",
+                "   ".repeat(depth.saturating_sub(1)),
+                leaf.to_uppercase()
+            )
         }
     };
-    format!("{name}  —  {}", group_stats(folder, files))
+    let root_mark = if folder.is_none() { "▣  " } else { "" };
+    format!("{root_mark}{name}  —  {}", group_stats(folder, files))
 }
 
-/// `GỐC · 2 tệp · 3 trang · 3.0 A4 · 753 B` summary used in group headers.
+/// `8 trang · 5 tệp · 753 B` summary used in group headers, with an optional
+/// breadcrumb when the leaf name alone is ambiguous.
 fn group_stats(folder: &Option<String>, files: &[&FileReport]) -> String {
-    let depth = folder
-        .as_deref()
-        .map(|path| path.split('\\').filter(|part| !part.is_empty()).count())
-        .unwrap_or(0);
-    let level = if depth == 0 {
-        "GỐC".to_string()
-    } else {
-        format!("CẤP {depth}")
-    };
     let pages: u64 = files
         .iter()
         .map(|file| file.page_count.unwrap_or(0) as u64)
@@ -368,17 +354,18 @@ fn group_stats(folder: &Option<String>, files: &[&FileReport]) -> String {
     let a4: f64 = files.iter().filter_map(|file| file.a4_pages).sum();
     let size: u64 = files.iter().map(|file| file.size_bytes).sum();
     let full_path = match folder {
-        // Skip the full path when it merely repeats the leaf folder name.
+        // Skip the breadcrumb when it merely repeats the leaf folder name.
         Some(path) if path.rsplit('\\').next().is_some_and(|leaf| path == leaf) => String::new(),
         Some(path) => format!(" · {}", path.replace('\\', " / ")),
         None => String::new(),
     };
     format!(
-        "{level}{full_path} · {} tệp · {} trang · {} A4 · {}",
-        format_number(files.len() as u64),
+        "{} trang · {} tệp · {} A4 · {}{}",
         format_number(pages),
+        format_number(files.len() as u64),
         format_a4(a4),
-        format_bytes(size)
+        format_bytes(size),
+        full_path,
     )
 }
 
@@ -502,7 +489,9 @@ struct Ui {
     contrast_check: nwg::CheckBox,
     collapse_button: nwg::Button,
     compare_button: nwg::Button,
-    legend: Vec<nwg::Label>,
+    detail_caption: nwg::Label,
+    detail_value: nwg::Label,
+    detail_path: nwg::Label,
     list: nwg::ListView,
     status_label: nwg::Label,
     open_button: nwg::Button,
@@ -783,22 +772,6 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .build(&mut results_hint)
         .map_err(|err| format!("Không tạo được dòng tóm tắt kết quả: {err}"))?;
 
-    let mut legend = Vec::with_capacity(LEGEND.len());
-    for (text, background) in LEGEND {
-        let mut chip = nwg::Label::default();
-        nwg::Label::builder()
-            .text(text)
-            .position((0, 292))
-            .size((50, 20))
-            .h_align(nwg::HTextAlign::Center)
-            .font(Some(&fonts.caption))
-            .background_color(Some(background))
-            .parent(&window)
-            .build(&mut chip)
-            .map_err(|err| format!("Không tạo được chú thích màu: {err}"))?;
-        legend.push(chip);
-    }
-
     let mut search_input = nwg::TextInput::default();
     nwg::TextInput::builder()
         .text("")
@@ -911,6 +884,36 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .build(&mut notice)
         .map_err(|err| format!("Không tạo được bộ nhận thông báo: {err}"))?;
 
+    let mut detail_caption = nwg::Label::default();
+    nwg::Label::builder()
+        .text("CHI TIẾT MỤC ĐANG CHỌN")
+        .position((MARGIN, 600))
+        .size((320, 16))
+        .font(Some(&fonts.caption))
+        .parent(&window)
+        .build(&mut detail_caption)
+        .map_err(|err| format!("Không tạo được nhãn chi tiết: {err}"))?;
+
+    let mut detail_value = nwg::Label::default();
+    nwg::Label::builder()
+        .text("—")
+        .position((MARGIN, 616))
+        .size((640, 20))
+        .font(Some(&fonts.section))
+        .parent(&window)
+        .build(&mut detail_value)
+        .map_err(|err| format!("Không tạo được dòng chi tiết: {err}"))?;
+
+    let mut detail_path = nwg::Label::default();
+    nwg::Label::builder()
+        .text("Nhấn vào một hàng (giữ Ctrl để chọn nhiều hàng) để xem chi tiết tại đây.")
+        .position((MARGIN, 636))
+        .size((640, 16))
+        .font(Some(&fonts.subtitle))
+        .parent(&window)
+        .build(&mut detail_path)
+        .map_err(|err| format!("Không tạo được dòng đường dẫn chi tiết: {err}"))?;
+
     // Embedded icon for the title bar and the taskbar. Failures are
     // non-fatal: the window simply keeps the default system icon.
     let app_icon = match nwg::Icon::from_bin(include_bytes!("../assets/app.ico")) {
@@ -954,7 +957,9 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         contrast_check,
         collapse_button,
         compare_button,
-        legend,
+        detail_caption,
+        detail_value,
+        detail_path,
         list,
         status_label,
         open_button,
@@ -1080,14 +1085,6 @@ fn layout(ui: &Ui, width: i32, height: i32) {
     ui.results_hint.set_position(width - MARGIN - 380, 292);
     ui.results_hint.set_size(380, 20);
 
-    let chip_width = 50;
-    let chip_gap = 5;
-    let legend_start = MARGIN + 180;
-    for (index, chip) in ui.legend.iter().enumerate() {
-        chip.set_position(legend_start + index as i32 * (chip_width + chip_gap), 292);
-        chip.set_size(chip_width as u32, 20);
-    }
-
     ui.list.set_size(full_width as u32, list_height as u32);
     let fixed_columns = COL_STT
         + COL_FOLDER
@@ -1114,6 +1111,17 @@ fn layout(ui: &Ui, width: i32, height: i32) {
     ui.status_label.set_position(MARGIN, bottom_y + 4);
     ui.status_label
         .set_size((buttons_x - MARGIN - 12).max(120) as u32, 20);
+
+    // Selection details panel sits right above the bottom bar so the
+    // selected file or folder totals are always visible.
+    let detail_width = (buttons_x - MARGIN - 12).max(200) as u32;
+    ui.detail_caption.set_position(MARGIN, bottom_y - 58);
+    ui.detail_caption.set_size(detail_width, 14);
+    ui.detail_value.set_position(MARGIN, bottom_y - 44);
+    ui.detail_value.set_size(detail_width, 22);
+    ui.detail_path.set_position(MARGIN, bottom_y - 22);
+    ui.detail_path.set_size(detail_width, 16);
+
     ui.open_button.set_position(buttons_x, bottom_y);
     ui.html_button.set_position(buttons_x + 128, bottom_y);
     ui.csv_button.set_position(buttons_x + 301, bottom_y);
@@ -1133,6 +1141,9 @@ struct AppState {
     row_styles: Rc<RefCell<Vec<RowStyle>>>,
     /// File path of each inserted row, used by double-click and the context menu.
     row_paths: Rc<RefCell<Vec<PathBuf>>>,
+    /// File report of each inserted row in display order. Backs the
+    /// selection details panel and multi-select totals.
+    row_files: Rc<RefCell<Vec<FileReport>>>,
     last_report: Option<ScanReport>,
     /// Report of the previous finished scan, used by the compare button.
     previous_report: Option<ScanReport>,
@@ -1179,6 +1190,7 @@ impl AppState {
             sender,
             row_styles: Rc::new(RefCell::new(Vec::new())),
             row_paths: Rc::new(RefCell::new(Vec::new())),
+            row_files: Rc::new(RefCell::new(Vec::new())),
             last_report: None,
             previous_report: None,
             sort_column: None,
@@ -1295,6 +1307,12 @@ fn handle_event(
             if let EventData::OnListViewItemIndex { column_index, .. } = &evt_data {
                 sort_by_column(ui, state, *column_index);
             }
+        }
+        Event::OnListViewItemChanged if handle == ui.list.handle => {
+            update_detail_panel(ui, state);
+        }
+        Event::OnListViewClick if handle == ui.list.handle => {
+            update_detail_panel(ui, state);
         }
         Event::OnWindowClose if handle == ui.window.handle => {
             let state = state.borrow();
@@ -1727,6 +1745,7 @@ fn clear_rows(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     let state = state.borrow();
     state.row_styles.borrow_mut().clear();
     state.row_paths.borrow_mut().clear();
+    state.row_files.borrow_mut().clear();
     drop(state);
 
     if let Some(list_handle) = ui.list.handle.hwnd() {
@@ -1737,6 +1756,96 @@ fn clear_rows(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     ui.list.clear();
     ui.list.set_redraw(true);
     ui.list.invalidate();
+    reset_detail_panel(ui);
+}
+
+/// Text shown in the selection details panel, computed from the currently
+/// selected rows. Pure function so the wording stays consistent and testable.
+fn detail_summary(selected: &[&FileReport]) -> (String, String) {
+    if selected.is_empty() {
+        return (
+            "—".to_string(),
+            "Nhấn vào một hàng (giữ Ctrl để chọn nhiều hàng) để xem chi tiết tại đây.".to_string(),
+        );
+    }
+
+    if selected.len() == 1 {
+        let file = selected[0];
+        let pages = file
+            .page_count
+            .map(|pages| format_number(pages as u64))
+            .unwrap_or_else(|| "—".to_string());
+        let mut value = format!(
+            "{} · {} trang · {} A4 · {}",
+            file.file_name(),
+            pages,
+            file.a4_pages_label(),
+            format_bytes(file.size_bytes)
+        );
+        if file.encrypted {
+            value.push_str(" · 🔒 mã hoá");
+        }
+        if file.rotated_pages > 0 {
+            value.push_str(&format!(" · xoay {} trang", file.rotated_pages));
+        }
+        let mut detail = file.path.display().to_string();
+        if let Some(version) = &file.pdf_version {
+            detail.push_str(&format!(" · PDF {version}"));
+        }
+        detail.push_str(&format!(" · khổ {}", file.page_size_label()));
+        if let Some(error) = &file.error {
+            detail.push_str(&format!(" · Lỗi: {}", truncate(error, 160)));
+        }
+        return (value, detail);
+    }
+
+    let pages: u64 = selected
+        .iter()
+        .map(|file| file.page_count.unwrap_or(0) as u64)
+        .sum();
+    let a4: f64 = selected.iter().filter_map(|file| file.a4_pages).sum();
+    let size: u64 = selected.iter().map(|file| file.size_bytes).sum();
+    let errors = selected.iter().filter(|file| !file.success()).count();
+    let names: Vec<String> = selected
+        .iter()
+        .take(8)
+        .map(|file| file.file_name())
+        .collect();
+    let mut names_text = names.join(", ");
+    if selected.len() > 8 {
+        names_text.push_str(&format!("… (+{} tệp nữa)", selected.len() - 8));
+    }
+
+    let mut value = format!(
+        "{} tệp đã chọn · {} trang · {} A4 · {}",
+        format_number(selected.len() as u64),
+        format_number(pages),
+        format_a4(a4),
+        format_bytes(size)
+    );
+    if errors > 0 {
+        value.push_str(&format!(" · {} lỗi", format_number(errors as u64)));
+    }
+    (value, format!("Tệp: {names_text}"))
+}
+
+/// Refreshes the selection details panel from the ListView selection.
+fn update_detail_panel(ui: &Ui, state: &Rc<RefCell<AppState>>) {
+    let files = state.borrow().row_files.borrow().clone();
+    let selected: Vec<usize> = ui.list.selected_items();
+    let selected_files: Vec<&FileReport> = selected
+        .iter()
+        .filter_map(|index| files.get(*index))
+        .collect();
+    let (value, path) = detail_summary(&selected_files);
+    ui.detail_value.set_text(&truncate(&value, 160));
+    ui.detail_path.set_text(&truncate(&path, 200));
+}
+
+fn reset_detail_panel(ui: &Ui) {
+    let (value, path) = detail_summary(&[]);
+    ui.detail_value.set_text(&value);
+    ui.detail_path.set_text(&path);
 }
 
 fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &FileReport) {
@@ -1773,6 +1882,7 @@ fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &
             .borrow_mut()
             .push(RowStyle::from_file(file));
         state.row_paths.borrow_mut().push(file.path.clone());
+        state.row_files.borrow_mut().push(file.clone());
     }
     ui.list.insert_items_row(None, &row);
 }
@@ -1848,6 +1958,8 @@ fn refresh_list(ui: &Ui, state: &Rc<RefCell<AppState>>) {
             format_number(files.len() as u64)
         ));
     }
+
+    update_detail_panel(ui, state);
 }
 
 /// Groups the freshly filtered rows under one header per folder. Root first,
@@ -1874,6 +1986,7 @@ fn rebuild_folder_groups(
         let state = state.borrow();
         state.row_styles.borrow_mut().clear();
         state.row_paths.borrow_mut().clear();
+        state.row_files.borrow_mut().clear();
     }
 
     let mut per_folder: BTreeMap<Option<String>, Vec<&FileReport>> = BTreeMap::new();
@@ -2691,10 +2804,10 @@ mod tests {
     }
 
     #[test]
-    fn folder_cells_show_level_badges() {
-        assert_eq!(folder_cell(&file("root.pdf", None)), "GỐC");
-        assert_eq!(folder_cell(&file(r"A\one.pdf", None)), "CẤP 1");
-        assert_eq!(folder_cell(&file(r"A\B\two.pdf", None)), "CẤP 2");
+    fn folder_cells_show_level_dot() {
+        assert_eq!(folder_cell(&file("root.pdf", None)), "●");
+        assert_eq!(folder_cell(&file(r"A\one.pdf", None)), "●");
+        assert_eq!(folder_cell(&file(r"A\B\two.pdf", None)), "●");
     }
 
     #[test]
@@ -2704,17 +2817,42 @@ mod tests {
 
         let root_refs = [&root];
         let title = group_title(&None, "TaiLieu", &root_refs);
-        assert!(title.starts_with("TaiLieu"));
-        assert!(title.contains("GỐC"));
-        assert!(title.contains("1 tệp"));
+        assert!(title.starts_with("▣  TAILIEU"));
+        assert!(!title.contains("CẤP"));
+        assert!(!title.contains("GỐC"));
         assert!(title.contains("2 trang"));
+        assert!(title.contains("1 tệp"));
 
         let nested_refs = [&nested];
         let title = group_title(&Some("A\\B".to_string()), "BatKy", &nested_refs);
-        assert!(title.contains("└─ B"));
-        assert!(title.contains("CẤP 2"));
+        assert!(title.contains("└─▣  B"));
+        assert!(!title.contains("CẤP"));
         assert!(title.contains("A / B"));
         assert!(title.contains("4 trang"));
+    }
+
+    #[test]
+    fn detail_summary_describes_selection() {
+        let empty: Vec<&FileReport> = vec![];
+        let (value, hint) = detail_summary(&empty);
+        assert_eq!(value, "—");
+        assert!(hint.contains("Ctrl"));
+
+        let ok = FileReport::test_file_sized("a.pdf", "a.pdf", Some(3), 100, None);
+        let broken = FileReport::test_file_sized("b.pdf", "b.pdf", None, 50, Some("hỏng mất rồi"));
+        let one = [&ok];
+        let (value, detail) = detail_summary(&one);
+        assert!(value.contains("a.pdf"));
+        assert!(value.contains("3 trang"));
+        assert!(detail.contains("khổ A4"));
+
+        let both = [&ok, &broken];
+        let (value, detail) = detail_summary(&both);
+        assert!(value.contains("2 tệp đã chọn"));
+        assert!(value.contains("3 trang"));
+        assert!(value.contains("1 lỗi"));
+        assert!(detail.contains("a.pdf"));
+        assert!(detail.contains("b.pdf"));
     }
 
     #[test]

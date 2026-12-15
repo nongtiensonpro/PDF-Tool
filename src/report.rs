@@ -213,7 +213,7 @@ pub fn html_report(report: &ScanReport) -> String {
             "<section class=\"details-heading\">\
                 <div>\
                     <h2>Chi tiết theo thư mục</h2>\
-                    <p>Mỗi nhóm là một thư mục. Nhấn vào tiêu đề nhóm để thu gọn hoặc mở rộng. Nhãn và màu cho biết thư mục gốc hay thư mục con cấp mấy.</p>\
+                    <p>Mỗi nhóm là một thư mục. Nhấn vào tiêu đề nhóm để thu gọn hoặc mở rộng. Màu nền cho biết thư mục nào đang chứa các tệp bên dưới.</p>\
                 </div>\
                 <span>{detail_summary}</span>\
             </section>"
@@ -333,24 +333,16 @@ fn render_folder_tree(report: &ScanReport) -> String {
     );
     render_tree_node(&tree, 0, &report.folder_name, &mut out);
     out.push_str("</ul>");
-    out.push_str(
-        "<div class=\"legend\">\
-            <span><i class=\"legend-dot root\"></i>Thư mục gốc</span>\
-            <span><i class=\"legend-dot level-1\"></i>Thư mục con cấp 1</span>\
-            <span><i class=\"legend-dot level-2\"></i>Thư mục con cấp 2</span>\
-            <span><i class=\"legend-dot level-3\"></i>Cấp 3 trở lên</span>\
-        </div>\
-    </section>",
-    );
+    out.push_str("</section>");
     out
 }
 
 fn render_tree_node(node: &FolderNode<'_>, depth: usize, name: &str, out: &mut String) {
     let palette = folder_palette(depth);
-    let tag = if depth == 0 {
-        "GỐC".to_string()
+    let tag_title = if depth == 0 {
+        "Thư mục đang quét".to_string()
     } else {
-        format!("CẤP {depth}")
+        format!("Thư mục bên trong (tầng {depth})")
     };
 
     let _ = write!(
@@ -359,13 +351,13 @@ fn render_tree_node(node: &FolderNode<'_>, depth: usize, name: &str, out: &mut S
             <div class=\"tree-row\">\
                 <span class=\"tree-dot\"></span>\
                 <span class=\"tree-name\">{}</span>\
-                <span class=\"tree-tag\">{}</span>\
+                <span class=\"tree-tag\" title=\"{}\">●</span>\
                 <span class=\"tree-stats\">{} tệp · {} trang</span>\
             </div>",
         palette.accent,
         palette.soft,
         escape_html(name),
-        tag,
+        tag_title,
         format_number(node.total_files() as u64),
         format_number(node.total_pages()),
     );
@@ -388,9 +380,9 @@ fn render_folder_sections(report: &ScanReport) -> String {
         let depth = folder_depth_of(&folder);
         let palette = folder_palette(depth);
         let level = if depth == 0 {
-            "THƯ MỤC GỐC".to_string()
+            "THƯ MỤC ĐANG QUÉT".to_string()
         } else {
-            format!("THƯ MỤC CON · CẤP {depth}")
+            "THƯ MỤC BÊN TRONG".to_string()
         };
         let title = match &folder {
             Some(path) => path.rsplit('\\').next().unwrap_or(path).to_string(),
@@ -577,7 +569,11 @@ fn write_csv_folder_summary(out: &mut String, report: &ScanReport) {
 
     for (folder, files) in folder_groups(report) {
         let depth = folder_depth_of(&folder);
-        let kind = if depth == 0 { "Gốc" } else { "Con" };
+        let kind = if depth == 0 {
+            "Đang quét"
+        } else {
+            "Bên trong"
+        };
         let level = depth.to_string();
         let name = match &folder {
             Some(folder) => folder.rsplit('\\').next().unwrap_or(folder).to_string(),
@@ -616,11 +612,10 @@ fn write_csv_folder_details(out: &mut String, report: &ScanReport) {
 
     let mut number = 0usize;
     for (folder, files) in folder_groups(report) {
-        let depth = folder_depth_of(&folder);
-        let level_label = if depth == 0 {
-            "THƯ MỤC GỐC".to_string()
+        let level_label = if folder_depth_of(&folder) == 0 {
+            "THƯ MỤC ĐANG QUÉT".to_string()
         } else {
-            format!("THƯ MỤC CON · CẤP {depth}")
+            "THƯ MỤC BÊN TRONG".to_string()
         };
         let title = match &folder {
             Some(folder) => folder
@@ -1116,22 +1111,16 @@ body {
 .tree-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex: none; }
 .tree-name { font-weight: 600; word-break: break-word; }
 .tree-tag {
-    padding: 1px 7px;
+    padding: 1px 8px 2px;
     border-radius: 999px;
     background: var(--accent);
     color: #fff;
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 700;
-    letter-spacing: .07em;
+    line-height: 1.4;
+    cursor: help;
 }
 .tree-stats { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
-.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 10px 20px 16px; color: var(--muted); font-size: 12px; }
-.legend span { display: inline-flex; align-items: center; gap: 6px; }
-.legend-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
-.legend-dot.root { background: #0d7a70; }
-.legend-dot.level-1 { background: #b26a00; }
-.legend-dot.level-2 { background: #2f6fb3; }
-.legend-dot.level-3 { background: #7952b3; }
 .details-heading {
     display: flex;
     align-items: flex-end;
@@ -1258,7 +1247,7 @@ tr.row-error { background: var(--red-soft) !important; }
     .tree-card { box-shadow: none; border-radius: 8px; break-inside: avoid; }
     .folder-group { box-shadow: none; break-inside: avoid; }
     .folder-head { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-    .folder-level, .tree-tag, .tree-dot, .legend-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+    .folder-level, .tree-tag, .tree-dot { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
     .table-wrap { box-shadow: none; border-radius: 8px; }
     thead { display: table-header-group; }
     tr { break-inside: avoid; }
@@ -1314,7 +1303,7 @@ mod tests {
         assert!(html.contains("sub\\loi.pdf"));
         assert!(html.contains("Không đọc được thư mục con"));
         assert!(html.contains("Cấu trúc thư mục"));
-        assert!(html.contains("THƯ MỤC CON · CẤP 1"));
+        assert!(html.contains("THƯ MỤC BÊN TRONG"));
         assert!(html.contains("Trang A4 quy đổi"));
         assert!(html.contains(">12.0<"));
         assert!(html.contains("Khổ trang"));
@@ -1334,10 +1323,9 @@ mod tests {
 
         let html = html_report(&report);
 
-        assert!(html.contains("THƯ MỤC GỐC"));
-        assert!(html.contains("THƯ MỤC CON · CẤP 1"));
-        assert!(html.contains("THƯ MỤC CON · CẤP 2"));
-        assert!(html.contains("CẤP 2"));
+        assert!(html.contains("THƯ MỤC ĐANG QUÉT"));
+        assert!(html.contains("THƯ MỤC BÊN TRONG"));
+        assert!(html.contains("tree-tag\" title=\"Thư mục bên trong"));
         assert!(html.contains("sâu"));
         assert!(html.contains("folder-group"));
         assert!(html.contains("tree-card"));
@@ -1357,13 +1345,13 @@ mod tests {
         // Per-folder summary table comes before the details.
         assert!(csv.contains("\"TÓM TẮT THEO THƯ MỤC\""));
         assert!(csv.contains("\"Cấp thư mục\",\"Loại thư mục\",\"Thư mục\",\"Đường dẫn\""));
-        assert!(csv.contains("\"0\",\"Gốc\""));
-        assert!(csv.contains("\"1\",\"Con\",\"sub\""));
+        assert!(csv.contains("\"0\",\"Đang quét\""));
+        assert!(csv.contains("\"1\",\"Bên trong\",\"sub\""));
 
         // Details are grouped: folder header, column header, rows, subtotal.
         assert!(csv.contains("\"CHI TIẾT THEO THƯ MỤC\""));
-        assert!(csv.contains("THƯ MỤC GỐC:"));
-        assert!(csv.contains("THƯ MỤC CON · CẤP 1:"));
+        assert!(csv.contains("THƯ MỤC ĐANG QUÉT:"));
+        assert!(csv.contains("THƯ MỤC BÊN TRONG:"));
         assert!(csv.contains("\"STT\",\"Tên tệp\",\"Đường dẫn tương đối\""));
         assert!(csv.contains("\"Phiên bản PDF\",\"Mã hóa\",\"Khổ trang\",\"Trang A4 quy đổi\""));
         assert!(csv.contains("\"hop-dong.pdf\",\"hop-dong.pdf\""));

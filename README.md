@@ -134,18 +134,24 @@ báo lỗi. Không có dữ liệu nào được gửi ra khỏi máy.
 ## Phân cấp và màu sắc
 
 Bảng kết quả nhóm các tệp theo thư mục: mỗi thư mục có một **tiêu đề nhóm
-riêng** hiển thị tên thư mục, cấp, số tệp, tổng số trang, trang A4 và dung
-lượng — kèm nút thu gọn/mở rộng từng nhóm và nút **Thu gọn hết / Mở rộng
-hết** cho toàn bảng. Nhãn cấp (**GỐC / CẤP 1 / CẤP 2 / CẤP 3+**) và màu nền
-riêng từng cấp giúp phân biệt thư mục cha – con ngay cả khi nhóm đang thu gọn:
+riêng** với **tên thư mục in hoa nổi bật**, theo sau là số trang, số tệp,
+trang A4 và dung lượng (ví dụ `▣ TÀI-LIỆU — 8 trang · 5 tệp …`). Thư mục con
+lồng nhau thụt lề dần (`└─▣ …`) nên nhìn là biết thư mục nào chứa thư mục nào —
+không cần nhãn cấp, không chữ thừa.
 
-| Cấp | Nhãn | Màu hàng |
-| --- | --- | --- |
-| Thư mục được chọn | `GỐC` | Xanh ngọc |
-| Thư mục con cấp 1 | `CẤP 1` | Vàng hổ phách |
-| Thư mục con cấp 2 | `CẤP 2` | Xanh dương |
-| Thư mục con cấp 3 trở lên | `CẤP 3+` | Tím |
-| Tệp không đọc được | `LỖI` | Đỏ nhạt |
+Mỗi cấp có một màu nền riêng (xanh ngọc → vàng → xanh dương → tím), tệp lỗi
+nền đỏ nhạt. Cột **Thư mục** chỉ còn một chấm màu `●` ăn theo màu hàng — không
+còn dải chú thích nào vì màu sắc và ký hiệu nhóm đã tự giải thích.
+
+Nhấn vào một hàng để xem chi tiết ngay dưới bảng (**CHI TIẾT MỤC ĐANG CHỌN**:
+tên tệp, số trang, A4, dung lượng, đường dẫn đầy đủ, phiên bản PDF, khổ trang).
+Giữ `Ctrl` (hoặc `Shift`) để bôi đen nhiều tệp — panel sẽ cộng dồn tổng số
+trang/A4/dung lượng của đúng vùng đang chọn. Chi tiết của cả thư mục nằm ngay
+trên tiêu đề nhóm (tên in hoa + số trang/tệp/A4/dung lượng).
+
+Nhấn **Thu gọn hết / Mở rộng hết** để thu gọn mọi nhóm (chỉ còn tiêu đề nhóm
+kèm tổng số trang của từng thư mục) khi cần nắm bắt nhanh, rồi mở rộng lại để
+xem chi tiết.
 
 ## Nội dung báo cáo
 
@@ -154,10 +160,11 @@ riêng từng cấp giúp phân biệt thư mục cha – con ngay cả khi nhó
 - Tổng số trang, **trang A4 quy đổi** (tổng diện tích các trang / diện tích A4),
   số tệp PDF, số tệp đếm thành công, số tệp lỗi, **số tệp mã hoá**, tổng dung
   lượng, số trang trung bình.
-- Cây cấu trúc thư mục với nhãn cấp, số tệp và số trang của từng nhánh.
-- Các nhóm chi tiết theo thư mục: nhãn **THƯ MỤC GỐC** hoặc
-  **THƯ MỤC CON · CẤP n**, màu riêng cho từng cấp, kèm số tệp/trang/**trang A4**/dung
-  lượng của nhóm.
+- Cây cấu trúc thư mục với số tệp và số trang của từng nhánh (di chuột vào
+  chấm tròn để xem đó là thư mục nào).
+- Các nhóm chi tiết theo thư mục: tiêu đề nhóm hiển thị **tên thư mục kèm
+  tổng số trang/trang A4/dung lượng**, nhãn loại thư mục, màu riêng cho từng
+  cấp; nhấn vào tiêu đề để thu gọn/mở rộng ngay trong trình duyệt.
 - Bảng từng tệp: tên tệp, đường dẫn đầy đủ (kèm phiên bản PDF, cờ mã hoá 🔒 và
   số trang bị xoay), số trang, dung lượng, **khổ trang**, **trang A4 quy đổi**,
   thời điểm sửa đổi, trạng thái và thông báo lỗi.
