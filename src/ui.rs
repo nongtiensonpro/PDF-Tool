@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 
 use native_windows_gui as nwg;
 use nwg::{Event, EventData};
-use winapi::shared::windef::{HWND, RECT};
+use winapi::shared::windef::HWND;
 use winapi::um::commctrl::{
     CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NEWFONT, CDRF_NOTIFYITEMDRAW,
     LVGF_GROUPID, LVGF_HEADER, LVGROUP, LVIF_GROUPID, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW,
@@ -21,14 +21,13 @@ use winapi::um::commctrl::{
 };
 use winapi::um::shellapi::ShellExecuteW;
 use winapi::um::winbase::{GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use winapi::um::wingdi::{CreateSolidBrush, DeleteObject};
 use winapi::um::winuser::{
-    AppendMenuW, BeginPaint, CloseClipboard, CreatePopupMenu, DestroyMenu, EmptyClipboard,
-    EndPaint, FillRect, GetCursorPos, GetFocus, GetSystemMetrics, OpenClipboard, PostMessageW,
-    SendMessageW, SetClipboardData, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu,
-    CF_UNICODETEXT, DLGC_WANTALLKEYS, DLGC_WANTARROWS, DLGC_WANTCHARS, MF_SEPARATOR, MF_STRING,
-    NMHDR, PAINTSTRUCT, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    VK_F5, VK_RETURN, WM_GETDLGCODE, WM_KEYDOWN, WM_NOTIFY, WM_NULL, WM_PAINT,
+    AppendMenuW, CloseClipboard, CreatePopupMenu, DestroyMenu, EmptyClipboard, GetCursorPos,
+    GetFocus, GetSystemMetrics, OpenClipboard, PostMessageW, SendMessageW, SetClipboardData,
+    SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu, CF_UNICODETEXT, DLGC_WANTALLKEYS,
+    DLGC_WANTARROWS, DLGC_WANTCHARS, MF_SEPARATOR, MF_STRING, NMHDR, SM_CXSCREEN, SM_CYSCREEN,
+    SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, VK_F5, VK_RETURN, WM_GETDLGCODE, WM_KEYDOWN,
+    WM_NOTIFY, WM_NULL,
 };
 
 use pdf_tool::insight::DocumentInsight;
@@ -40,10 +39,8 @@ use pdf_tool::util::{format_a4, format_bytes, format_number, format_system_time_
 const WINDOW_TITLE: &str = "PDF Tool – Đếm số trang PDF";
 const MARGIN: i32 = 20;
 const BOTTOM_BUTTONS_WIDTH: i32 = 411;
-const LIST_TOP: i32 = 308;
+const LIST_TOP: i32 = 280;
 const LIST_BOTTOM_SPACE: i32 = 76;
-const RULE_Y: i32 = 80;
-const RULE_COLOR: [u8; 3] = [220, 227, 232];
 
 const COL_STT: i32 = 40;
 const COL_FOLDER: i32 = 200;
@@ -428,7 +425,6 @@ fn set_row_group(list_handle: HWND, row: usize, group_id: i32) {
 /* ------------------------------------------------------------------------- */
 
 struct Fonts {
-    title: nwg::Font,
     subtitle: nwg::Font,
     section: nwg::Font,
 }
@@ -446,7 +442,6 @@ fn make_font(size: u32, weight: u32) -> Result<nwg::Font, String> {
 
 fn build_fonts() -> Result<Fonts, String> {
     Ok(Fonts {
-        title: make_font(22, 600)?,
         subtitle: make_font(10, 400)?,
         section: make_font(10, 600)?,
     })
@@ -457,10 +452,6 @@ fn build_fonts() -> Result<Fonts, String> {
 /* ------------------------------------------------------------------------- */
 
 struct Ui {
-    title: nwg::Label,
-    subtitle: nwg::Label,
-    /// Physical-pixel rectangle of the header separator, painted in `WM_PAINT`.
-    rule_rect: Rc<Cell<(i32, i32, i32, i32)>>,
     folder_label: nwg::Label,
     folder_input: nwg::TextInput,
     choose_button: nwg::Button,
@@ -526,26 +517,6 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     // scaling, unlike every other control. Reapply it through set_size so the
     // window grows with the display scale factor instead of clipping.
     window.set_size(start_width as u32, start_height as u32);
-
-    let mut title = nwg::Label::default();
-    nwg::Label::builder()
-        .text("PDF Tool")
-        .position((MARGIN, 12))
-        .size((520, 36))
-        .font(Some(&fonts.title))
-        .parent(&window)
-        .build(&mut title)
-        .map_err(|err| format!("Không tạo được tiêu đề: {err}"))?;
-
-    let mut subtitle = nwg::Label::default();
-    nwg::Label::builder()
-        .text("Đếm số trang PDF trong một thư mục và xuất báo cáo chi tiết.")
-        .position((MARGIN + 2, 49))
-        .size((760, 20))
-        .font(Some(&fonts.subtitle))
-        .parent(&window)
-        .build(&mut subtitle)
-        .map_err(|err| format!("Không tạo được mô tả: {err}"))?;
 
     let mut folder_label = nwg::Label::default();
     nwg::Label::builder()
@@ -812,9 +783,6 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     };
 
     let ui = Ui {
-        title,
-        subtitle,
-        rule_rect: Rc::new(Cell::new((0, 0, 0, 0))),
         folder_label,
         folder_input,
         choose_button,
@@ -873,7 +841,7 @@ fn insert_columns(list: &nwg::ListView) {
 }
 
 /// Pixels reclaimed for the result list when the detail band is hidden.
-const STATS_SHIFT: i32 = 76;
+const STATS_SHIFT: i32 = 136;
 
 fn layout(ui: &Ui, width: i32, height: i32, stats_collapsed: bool) {
     let width = width.max(900);
@@ -887,23 +855,8 @@ fn layout(ui: &Ui, width: i32, height: i32, stats_collapsed: bool) {
     let scale = nwg::scale_factor();
     let scaled_px = |value: i32| (value as f64 * scale).round() as i32;
 
-    ui.title.set_size(full_width as u32, 36);
-    ui.subtitle.set_size(full_width as u32, 20);
-    ui.folder_label.set_size(320.min(full_width) as u32, 18);
+    ui.folder_label.set_size(60, 22);
     ui.results_title.set_size(320.min(full_width) as u32, 20);
-
-    // The separator is painted by the window itself (see `WM_PAINT` in
-    // `install_window_hooks`). A 1px-tall label would be vertically expanded by
-    // NWG's label alignment hook, which showed up as a thick band when the
-    // window was maximized.
-    let rule_top = scaled_px(RULE_Y);
-    ui.rule_rect.set((
-        scaled_px(MARGIN),
-        rule_top,
-        scaled_px(MARGIN + full_width),
-        rule_top + scaled_px(1).max(1),
-    ));
-    ui.window.invalidate();
 
     // One compact header row: label + path + small buttons. The path
     // input flexes; everything else keeps a fixed compact width.
@@ -924,61 +877,61 @@ fn layout(ui: &Ui, width: i32, height: i32, stats_collapsed: bool) {
         + SCAN_W
         + HEADER_GAP
         + CANCEL_W;
-    ui.folder_label.set_position(MARGIN, 110);
+    ui.folder_label.set_position(MARGIN, 22);
     ui.folder_label.set_size(60, 22);
     let input_width = (full_width - HEADER_FIXED).max(140);
-    ui.folder_input.set_position(MARGIN + 68, 108);
+    ui.folder_input.set_position(MARGIN + 68, 20);
     ui.folder_input.set_size(input_width as u32, 26);
     let mut header_x = MARGIN + 68 + input_width + HEADER_GAP;
-    ui.choose_button.set_position(header_x, 108);
+    ui.choose_button.set_position(header_x, 20);
     ui.choose_button.set_size(CHOOSE_W as u32, 26);
     header_x += CHOOSE_W + HEADER_GAP;
-    ui.recursive_check.set_position(header_x, 108);
+    ui.recursive_check.set_position(header_x, 20);
     ui.recursive_check.set_size(RECURSIVE_W as u32, 26);
     header_x += RECURSIVE_W + HEADER_GAP;
-    ui.auto_open_check.set_position(header_x, 108);
+    ui.auto_open_check.set_position(header_x, 20);
     ui.auto_open_check.set_size(AUTO_OPEN_W as u32, 26);
     header_x += AUTO_OPEN_W + HEADER_GAP;
-    ui.scan_button.set_position(header_x, 108);
+    ui.scan_button.set_position(header_x, 20);
     ui.scan_button.set_size(SCAN_W as u32, 26);
     header_x += SCAN_W + HEADER_GAP;
-    ui.cancel_button.set_position(header_x, 108);
+    ui.cancel_button.set_position(header_x, 20);
     ui.cancel_button.set_size(CANCEL_W as u32, 26);
 
-    ui.progress_label.set_position(MARGIN, 140);
+    ui.progress_label.set_position(MARGIN, 52);
     ui.progress_label.set_size(full_width as u32, 18);
 
     // Detail band: selected file on one line, insight card in the
     // scrollable box below it. Collapsing hides the whole band so the
     // result list below gets more room.
-    ui.detail_value.set_position(MARGIN, 164);
+    ui.detail_value.set_position(MARGIN, 76);
     ui.detail_value.set_size(full_width as u32, 20);
-    ui.detail_box.set_position(MARGIN, 186);
-    ui.detail_box.set_size(full_width as u32, 52);
+    ui.detail_box.set_position(MARGIN, 98);
+    ui.detail_box.set_size(full_width as u32, 104);
     ui.detail_value.set_visible(!stats_collapsed);
     ui.detail_box.set_visible(!stats_collapsed);
 
-    ui.results_title.set_position(MARGIN, 246 - shift);
-    ui.search_input.set_position(MARGIN, 272 - shift);
+    ui.results_title.set_position(MARGIN, 210 - shift);
+    ui.search_input.set_position(MARGIN, 236 - shift);
     ui.search_input
         .set_size((full_width - 750).max(220) as u32, 26);
     let filter_x = MARGIN + (full_width - 750).max(220) + 10;
-    ui.errors_only_check.set_position(filter_x, 273 - shift);
+    ui.errors_only_check.set_position(filter_x, 237 - shift);
     ui.errors_only_check.set_size(170, 24);
-    ui.contrast_check.set_position(filter_x + 180, 273 - shift);
+    ui.contrast_check.set_position(filter_x + 180, 237 - shift);
     ui.contrast_check.set_size(210, 24);
     ui.collapse_button
-        .set_position(width - MARGIN - 480, 266 - shift);
+        .set_position(width - MARGIN - 480, 234 - shift);
     ui.collapse_button.set_size(130, 30);
     ui.compare_button
-        .set_position(width - MARGIN - 340, 266 - shift);
+        .set_position(width - MARGIN - 340, 234 - shift);
     ui.compare_button.set_size(200, 30);
     ui.stats_toggle
-        .set_position(width - MARGIN - 130, 266 - shift);
+        .set_position(width - MARGIN - 130, 234 - shift);
     ui.stats_toggle.set_size(130, 30);
 
     ui.results_hint
-        .set_position(width - MARGIN - 380, 246 - shift);
+        .set_position(width - MARGIN - 380, 210 - shift);
     ui.results_hint.set_size(380, 20);
 
     ui.list.set_position(MARGIN, list_top);
@@ -2319,32 +2272,8 @@ fn compare_with_previous(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     );
 }
 
-fn paint_rule(hwnd: winapi::shared::windef::HWND, rect: (i32, i32, i32, i32)) {
-    unsafe {
-        let mut paint: PAINTSTRUCT = std::mem::zeroed();
-        let hdc = BeginPaint(hwnd, &mut paint);
-
-        let (left, top, right, bottom) = rect;
-        if right > left && bottom > top {
-            let area = RECT {
-                left,
-                top,
-                right,
-                bottom,
-            };
-            let brush = CreateSolidBrush(colorref(RULE_COLOR));
-            FillRect(hdc, &area, brush);
-            DeleteObject(brush as _);
-        }
-
-        EndPaint(hwnd, &paint);
-    }
-}
-
 /// Installs the raw window hooks that `native-windows-gui` does not expose:
 ///
-/// - `WM_PAINT`: draws the thin header separator between the title and the
-///   controls (kept in sync with the window size by `layout`).
 /// - `WM_NOTIFY` / `NM_CUSTOMDRAW`: paints each result row according to its
 ///   folder depth or error state (NWG only exposes list-wide colors).
 /// - `WM_NOTIFY` / `NM_DBLCLK`: opens the double-clicked PDF.
@@ -2353,7 +2282,6 @@ fn install_window_hooks(
     ui: &Ui,
     row_styles: Rc<RefCell<Vec<RowStyle>>>,
     row_paths: Rc<RefCell<Vec<PathBuf>>>,
-    rule_rect: Rc<Cell<(i32, i32, i32, i32)>>,
     high_contrast: Rc<Cell<bool>>,
 ) -> Result<nwg::RawEventHandler, String> {
     let list_handle = ui
@@ -2366,12 +2294,7 @@ fn install_window_hooks(
     nwg::bind_raw_event_handler(
         &ui.window.handle,
         0x10001,
-        move |hwnd, msg, _wparam, lparam| {
-            if msg == WM_PAINT {
-                paint_rule(hwnd, rule_rect.get());
-                return Some(0);
-            }
-
+        move |_hwnd, msg, _wparam, lparam| {
             if msg != WM_NOTIFY || lparam == 0 {
                 return None;
             }
@@ -2838,16 +2761,14 @@ pub fn run(initial_folder: Option<PathBuf>) {
     // Install these last so the raw subclasses run before NWG's event handler.
     let row_styles = Rc::clone(&state.borrow().row_styles);
     let row_paths = Rc::clone(&state.borrow().row_paths);
-    let rule_rect = Rc::clone(&ui.rule_rect);
     let contrast_cell = Rc::clone(&state.borrow().contrast_cell);
-    let paint_handler =
-        match install_window_hooks(&ui, row_styles, row_paths, rule_rect, contrast_cell) {
-            Ok(handler) => Some(handler),
-            Err(err) => {
-                eprintln!("{err}");
-                None
-            }
-        };
+    let paint_handler = match install_window_hooks(&ui, row_styles, row_paths, contrast_cell) {
+        Ok(handler) => Some(handler),
+        Err(err) => {
+            eprintln!("{err}");
+            None
+        }
+    };
     let shortcut_handlers = install_shortcuts(&ui, &state);
 
     if saved_settings.maximized {
