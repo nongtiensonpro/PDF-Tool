@@ -159,17 +159,22 @@ Mỗi cấp có một màu nền riêng (xanh ngọc → vàng → xanh dương 
 nền đỏ nhạt. Cột **Thư mục** chỉ còn một chấm màu `●` ăn theo màu hàng — không
 còn dải chú thích nào vì màu sắc và ký hiệu nhóm đã tự giải thích.
 
-Nhấn vào một hàng để xem chi tiết ngay dưới bảng (**CHI TIẾT MỤC ĐANG CHỌN**:
-tên tệp, số trang, A4, dung lượng, đường dẫn đầy đủ, phiên bản PDF, khổ trang).
-Chọn đúng một tệp PDF, hộp cuộn bên dưới hiện đầy đủ: tệp nói về gì, từ khóa
-nổi bật và các câu tóm tắt tiêu biểu — được trích ngầm dưới nền rồi lưu đệm,
-nên click qua lại giữa các tệp gần như hiện ngay. Giữ `Ctrl` (hoặc `Shift`) để
-bôi đen nhiều tệp — panel sẽ cộng dồn tổng số trang/A4/dung lượng của đúng vùng
-đang chọn. Chi tiết của cả thư mục nằm ngay trên tiêu đề nhóm (tên in hoa +
-số trang/tệp/A4/dung lượng).
+Dải tổng quan phía trên gom gọn trong một band hai cột: bên trái là tổng số
+trang cỡ lớn kèm một dòng tóm tắt (`23 tệp · 0 lỗi · 153,7 MB · 1206,9 A4`),
+bên phải là chi tiết tệp đang chọn kèm hộp tóm tắt nội dung cuộn được. Nhấn
+**Ẩn tổng quan ▲** để ẩn cả band, dồn chỗ cho bảng kết quả; nhấn
+**Hiện tổng quan ▼** để hiện lại.
 
-Nút **Thu gọn ▲** ẩn dải 5 thẻ tổng quan phía trên để dành chỗ cho bảng kết
-quả; nhấn lại **Mở rộng ▼** để hiện ra.
+Nhấn vào một hàng là thấy ngay trong band phía trên: tên tệp, số trang, A4,
+dung lượng cùng hộp tóm tắt — tệp nói về gì, từ khóa nổi bật và các câu trích
+tiêu biểu — được trích ngầm dưới nền rồi lưu đệm, nên click qua lại giữa các
+tệp gần như hiện ngay. Giữ `Ctrl` (hoặc `Shift`) để bôi đen nhiều tệp — panel
+sẽ cộng dồn tổng số trang/A4/dung lượng của đúng vùng đang chọn. Chi tiết của
+cả thư mục nằm ngay trên tiêu đề nhóm (tên in hoa + số trang/tệp/A4/dung
+lượng).
+
+Nút **Ẩn tổng quan ▲** ẩn dải tổng quan phía trên để dành chỗ cho bảng kết
+quả; nhấn lại **Hiện tổng quan ▼** để hiện ra.
 
 Nhấn **Thu gọn hết / Mở rộng hết** để thu gọn mọi nhóm (chỉ còn tiêu đề nhóm
 kèm tổng số trang của từng thư mục) khi cần nắm bắt nhanh, rồi mở rộng lại để

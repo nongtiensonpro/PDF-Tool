@@ -40,8 +40,8 @@ use pdf_tool::util::{format_a4, format_bytes, format_number, format_system_time_
 const WINDOW_TITLE: &str = "PDF Tool – Đếm số trang PDF";
 const MARGIN: i32 = 20;
 const BOTTOM_BUTTONS_WIDTH: i32 = 411;
-const LIST_TOP: i32 = 352;
-const LIST_BOTTOM_SPACE: i32 = 186;
+const LIST_TOP: i32 = 380;
+const LIST_BOTTOM_SPACE: i32 = 76;
 const RULE_Y: i32 = 80;
 const RULE_COLOR: [u8; 3] = [220, 227, 232];
 
@@ -476,14 +476,8 @@ struct Ui {
     progress: nwg::ProgressBar,
     pages_caption: nwg::Label,
     pages_value: nwg::Label,
-    files_caption: nwg::Label,
-    files_value: nwg::Label,
-    errors_caption: nwg::Label,
-    errors_value: nwg::Label,
-    size_caption: nwg::Label,
-    size_value: nwg::Label,
-    a4_caption: nwg::Label,
-    a4_value: nwg::Label,
+    /// One-line roll-up of the other totals shown under the big page count.
+    stats_compact: nwg::Label,
     results_title: nwg::Label,
     results_hint: nwg::Label,
     search_input: nwg::TextInput,
@@ -491,11 +485,10 @@ struct Ui {
     contrast_check: nwg::CheckBox,
     collapse_button: nwg::Button,
     compare_button: nwg::Button,
-    /// Collapses/expands the top summary cards to make room for the list.
+    /// Collapses/expands the top summary band to make room for the list.
     stats_toggle: nwg::Button,
-    detail_caption: nwg::Label,
+    /// Bold one-line summary of the current selection (file or totals).
     detail_value: nwg::Label,
-    detail_path: nwg::Label,
     /// Scrollable multi-line insight box. Shows the full "what is it about"
     /// card for a single selected file so no separate dialog is needed.
     detail_box: nwg::TextBox,
@@ -678,85 +671,16 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .build(&mut pages_value)
         .map_err(|err| format!("Không tạo được giá trị tổng số trang: {err}"))?;
 
-    let mut files_caption = nwg::Label::default();
+    // One-line roll-up of the remaining totals under the big page count.
+    let mut stats_compact = nwg::Label::default();
     nwg::Label::builder()
-        .text("SỐ TỆP PDF")
-        .position((MARGIN + 264, 240))
-        .size((220, 16))
-        .font(Some(&fonts.caption))
+        .text("")
+        .position((MARGIN, 288))
+        .size((300, 16))
+        .font(Some(&fonts.subtitle))
         .parent(&window)
-        .build(&mut files_caption)
-        .map_err(|err| format!("Không tạo được nhãn số tệp: {err}"))?;
-
-    let mut files_value = nwg::Label::default();
-    nwg::Label::builder()
-        .text("0")
-        .position((MARGIN + 264, 256))
-        .size((220, 30))
-        .font(Some(&fonts.value))
-        .parent(&window)
-        .build(&mut files_value)
-        .map_err(|err| format!("Không tạo được giá trị số tệp: {err}"))?;
-
-    let mut errors_caption = nwg::Label::default();
-    nwg::Label::builder()
-        .text("TỆP LỖI")
-        .position((MARGIN + 528, 240))
-        .size((220, 16))
-        .font(Some(&fonts.caption))
-        .parent(&window)
-        .build(&mut errors_caption)
-        .map_err(|err| format!("Không tạo được nhãn tệp lỗi: {err}"))?;
-
-    let mut errors_value = nwg::Label::default();
-    nwg::Label::builder()
-        .text("0")
-        .position((MARGIN + 528, 256))
-        .size((220, 30))
-        .font(Some(&fonts.value))
-        .parent(&window)
-        .build(&mut errors_value)
-        .map_err(|err| format!("Không tạo được giá trị tệp lỗi: {err}"))?;
-
-    let mut size_caption = nwg::Label::default();
-    nwg::Label::builder()
-        .text("TỔNG DUNG LƯỢNG")
-        .position((MARGIN + 792, 240))
-        .size((268, 16))
-        .font(Some(&fonts.caption))
-        .parent(&window)
-        .build(&mut size_caption)
-        .map_err(|err| format!("Không tạo được nhãn dung lượng: {err}"))?;
-
-    let mut size_value = nwg::Label::default();
-    nwg::Label::builder()
-        .text("0 B")
-        .position((MARGIN + 792, 256))
-        .size((268, 30))
-        .font(Some(&fonts.value))
-        .parent(&window)
-        .build(&mut size_value)
-        .map_err(|err| format!("Không tạo được giá trị dung lượng: {err}"))?;
-
-    let mut a4_caption = nwg::Label::default();
-    nwg::Label::builder()
-        .text("TRANG A4 QUY ĐỔI")
-        .position((MARGIN, 240))
-        .size((220, 16))
-        .font(Some(&fonts.caption))
-        .parent(&window)
-        .build(&mut a4_caption)
-        .map_err(|err| format!("Không tạo được nhãn trang A4: {err}"))?;
-
-    let mut a4_value = nwg::Label::default();
-    nwg::Label::builder()
-        .text("0")
-        .position((MARGIN, 256))
-        .size((220, 30))
-        .font(Some(&fonts.value))
-        .parent(&window)
-        .build(&mut a4_value)
-        .map_err(|err| format!("Không tạo được giá trị trang A4: {err}"))?;
+        .build(&mut stats_compact)
+        .map_err(|err| format!("Không tạo được dòng tổng quan gọn: {err}"))?;
 
     let mut results_title = nwg::Label::default();
     nwg::Label::builder()
@@ -811,7 +735,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
 
     let mut stats_toggle = nwg::Button::default();
     nwg::Button::builder()
-        .text("Thu gọn ▲")
+        .text("Ẩn tổng quan ▲")
         .position((1080, 316))
         .size((120, 30))
         .parent(&window)
@@ -900,16 +824,6 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .build(&mut notice)
         .map_err(|err| format!("Không tạo được bộ nhận thông báo: {err}"))?;
 
-    let mut detail_caption = nwg::Label::default();
-    nwg::Label::builder()
-        .text("CHI TIẾT MỤC ĐANG CHỌN")
-        .position((MARGIN, 600))
-        .size((320, 16))
-        .font(Some(&fonts.caption))
-        .parent(&window)
-        .build(&mut detail_caption)
-        .map_err(|err| format!("Không tạo được nhãn chi tiết: {err}"))?;
-
     let mut detail_value = nwg::Label::default();
     nwg::Label::builder()
         .text("—")
@@ -919,16 +833,6 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut detail_value)
         .map_err(|err| format!("Không tạo được dòng chi tiết: {err}"))?;
-
-    let mut detail_path = nwg::Label::default();
-    nwg::Label::builder()
-        .text("Nhấn vào một hàng (giữ Ctrl để chọn nhiều hàng) để xem chi tiết tại đây.")
-        .position((MARGIN, 636))
-        .size((640, 16))
-        .font(Some(&fonts.subtitle))
-        .parent(&window)
-        .build(&mut detail_path)
-        .map_err(|err| format!("Không tạo được dòng đường dẫn chi tiết: {err}"))?;
 
     // Scrollable insight box. No `.flags(...)` here on purpose: overriding
     // the defaults would drop `WS_VISIBLE` and render an empty panel.
@@ -971,14 +875,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         progress,
         pages_caption,
         pages_value,
-        files_caption,
-        files_value,
-        errors_caption,
-        errors_value,
-        size_caption,
-        size_value,
-        a4_caption,
-        a4_value,
+        stats_compact,
         results_title,
         results_hint,
         search_input,
@@ -987,9 +884,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         collapse_button,
         compare_button,
         stats_toggle,
-        detail_caption,
         detail_value,
-        detail_path,
         detail_box,
         list,
         status_label,
@@ -1030,8 +925,8 @@ fn insert_columns(list: &nwg::ListView) {
     }
 }
 
-/// Pixels reclaimed for the result list when the summary cards are hidden.
-const STATS_SHIFT: i32 = 56;
+/// Pixels reclaimed for the result list when the summary band is hidden.
+const STATS_SHIFT: i32 = 88;
 
 fn layout(ui: &Ui, width: i32, height: i32, stats_collapsed: bool) {
     let width = width.max(900);
@@ -1076,59 +971,53 @@ fn layout(ui: &Ui, width: i32, height: i32, stats_collapsed: bool) {
     ui.progress_label.set_size(full_width as u32, 18);
     ui.progress.set_size(full_width as u32, 10);
 
-    let gap = 14;
-    let column_width = ((full_width - gap * 4) / 5).max(120);
-    let summary_x = [
-        MARGIN,
-        MARGIN + column_width + gap,
-        MARGIN + (column_width + gap) * 2,
-        MARGIN + (column_width + gap) * 3,
-        MARGIN + (column_width + gap) * 4,
-    ];
-    let captions = [
-        &ui.pages_caption,
-        &ui.files_caption,
-        &ui.errors_caption,
-        &ui.size_caption,
-        &ui.a4_caption,
-    ];
-    let values = [
-        &ui.pages_value,
-        &ui.files_value,
-        &ui.errors_value,
-        &ui.size_value,
-        &ui.a4_value,
-    ];
-    for index in 0..5 {
-        captions[index].set_position(summary_x[index], 240);
-        captions[index].set_size(column_width as u32, 16);
-        captions[index].set_visible(!stats_collapsed);
-        values[index].set_position(summary_x[index], 256);
-        values[index].set_size(column_width as u32, 30);
-        values[index].set_visible(!stats_collapsed);
-    }
+    // Summary band, two columns: total pages plus a one-line roll-up of the
+    // other totals on the left; the selected file's insight card on the
+    // right. Collapsing hides the whole band to make room for the list.
+    ui.pages_caption.set_position(MARGIN, 240);
+    ui.pages_caption.set_size(300, 16);
+    ui.pages_value.set_position(MARGIN, 256);
+    ui.pages_value.set_size(300, 30);
+    ui.stats_compact.set_position(MARGIN, 288);
+    ui.stats_compact.set_size(300, 16);
 
-    ui.results_title.set_position(MARGIN, 292 - shift);
-    ui.search_input.set_position(MARGIN, 318 - shift);
+    let band_x = MARGIN + 320;
+    let band_width = (full_width - 320).max(200) as u32;
+    ui.detail_value.set_position(band_x, 240);
+    ui.detail_value.set_size(band_width, 20);
+    ui.detail_box.set_position(band_x, 262);
+    ui.detail_box.set_size(band_width, 50);
+    for control in [
+        &ui.pages_caption,
+        &ui.pages_value,
+        &ui.stats_compact,
+        &ui.detail_value,
+    ] {
+        control.set_visible(!stats_collapsed);
+    }
+    ui.detail_box.set_visible(!stats_collapsed);
+
+    ui.results_title.set_position(MARGIN, 318 - shift);
+    ui.search_input.set_position(MARGIN, 344 - shift);
     ui.search_input
         .set_size((full_width - 750).max(220) as u32, 26);
     let filter_x = MARGIN + (full_width - 750).max(220) + 10;
-    ui.errors_only_check.set_position(filter_x, 319 - shift);
+    ui.errors_only_check.set_position(filter_x, 345 - shift);
     ui.errors_only_check.set_size(170, 24);
-    ui.contrast_check.set_position(filter_x + 180, 319 - shift);
+    ui.contrast_check.set_position(filter_x + 180, 345 - shift);
     ui.contrast_check.set_size(210, 24);
     ui.collapse_button
-        .set_position(width - MARGIN - 480, 316 - shift);
+        .set_position(width - MARGIN - 480, 342 - shift);
     ui.collapse_button.set_size(130, 30);
     ui.compare_button
-        .set_position(width - MARGIN - 340, 316 - shift);
+        .set_position(width - MARGIN - 340, 342 - shift);
     ui.compare_button.set_size(200, 30);
     ui.stats_toggle
-        .set_position(width - MARGIN - 130, 316 - shift);
+        .set_position(width - MARGIN - 130, 342 - shift);
     ui.stats_toggle.set_size(130, 30);
 
     ui.results_hint
-        .set_position(width - MARGIN - 380, 292 - shift);
+        .set_position(width - MARGIN - 380, 318 - shift);
     ui.results_hint.set_size(380, 20);
 
     ui.list.set_position(MARGIN, list_top);
@@ -1158,19 +1047,6 @@ fn layout(ui: &Ui, width: i32, height: i32, stats_collapsed: bool) {
     ui.status_label.set_position(MARGIN, bottom_y + 4);
     ui.status_label
         .set_size((buttons_x - MARGIN - 12).max(120) as u32, 20);
-
-    // Selection details panel sits right above the bottom bar so the
-    // selected file or folder totals are always visible. The insight box
-    // is scrollable and carries the full "what is it about" card.
-    let detail_width = (buttons_x - MARGIN - 12).max(200) as u32;
-    ui.detail_caption.set_position(MARGIN, bottom_y - 98);
-    ui.detail_caption.set_size(detail_width, 12);
-    ui.detail_value.set_position(MARGIN, bottom_y - 84);
-    ui.detail_value.set_size(detail_width, 20);
-    ui.detail_path.set_position(MARGIN, bottom_y - 62);
-    ui.detail_path.set_size(detail_width, 14);
-    ui.detail_box.set_position(MARGIN, bottom_y - 46);
-    ui.detail_box.set_size(detail_width, 40);
 
     ui.open_button.set_position(buttons_x, bottom_y);
     ui.html_button.set_position(buttons_x + 128, bottom_y);
@@ -1924,14 +1800,18 @@ fn update_detail_panel(ui: &Ui, state: &Rc<RefCell<AppState>>) {
         .iter()
         .filter_map(|index| files.get(*index))
         .collect();
-    let (value, path) = detail_summary(&selected_files);
+    let (value, path_line) = detail_summary(&selected_files);
     ui.detail_value.set_text(&truncate(&value, 160));
-    ui.detail_path.set_text(&truncate(&path, 200));
-    refresh_detail_box(ui, state, &selected_files);
+    refresh_detail_box(ui, state, &selected_files, &path_line);
 }
 
 /// (Re)builds the scrollable insight box for the current selection.
-fn refresh_detail_box(ui: &Ui, state: &Rc<RefCell<AppState>>, selected_files: &[&FileReport]) {
+fn refresh_detail_box(
+    ui: &Ui,
+    state: &Rc<RefCell<AppState>>,
+    selected_files: &[&FileReport],
+    path_line: &str,
+) {
     ensure_insight_worker(ui, state);
     let single: Option<FileReport> = if selected_files.len() == 1 && selected_files[0].success() {
         Some(selected_files[0].clone())
@@ -1947,12 +1827,13 @@ fn refresh_detail_box(ui: &Ui, state: &Rc<RefCell<AppState>>, selected_files: &[
             let path = file.path.clone();
             borrowed.insight_path = Some(path.clone());
             if let Some(cached) = borrowed.insight_cache.get(&path) {
-                let text = insight_text(cached);
+                let text = insight_body(&file, Some(Ok(cached.as_ref())));
                 drop(borrowed);
                 ui.detail_box.set_text_unix2dos(&text);
             } else if let Some(tx) = borrowed.insight_tx.clone() {
+                let text = insight_body(&file, None);
                 drop(borrowed);
-                ui.detail_box.set_text_unix2dos("▸ Đang đọc nội dung…");
+                ui.detail_box.set_text_unix2dos(&text);
                 let _ = tx.send((gen, path));
             } else {
                 drop(borrowed);
@@ -1961,36 +1842,49 @@ fn refresh_detail_box(ui: &Ui, state: &Rc<RefCell<AppState>>, selected_files: &[
         }
         None => {
             borrowed.insight_path = None;
-            let text = if selected_files.is_empty() {
-                String::new()
-            } else {
-                detail_summary(selected_files).1
-            };
+            let text = path_line.to_string();
             drop(borrowed);
             ui.detail_box.set_text_unix2dos(&text);
         }
     }
 }
 
-/// Full insight card text for the scrollable box. Pure so it stays testable.
-fn insight_text(insight: &DocumentInsight) -> String {
-    if !insight.is_textual() {
-        return "▸ Không có lớp chữ (bản scan/ảnh)".to_string();
+/// Full insight card text for the scrollable box: the path line always comes
+/// first, then the background-read state. (`None` = still reading.) Pure so
+/// it stays testable.
+fn insight_body(file: &FileReport, cached: Option<Result<&DocumentInsight, &String>>) -> String {
+    let mut head = format!(
+        "{} · PDF {} · khổ {}",
+        file.path.display(),
+        file.pdf_version.as_deref().unwrap_or("?"),
+        file.page_size_label()
+    );
+    if let Some(error) = &file.error {
+        head.push_str(&format!(" · Lỗi: {}", truncate(error, 80)));
     }
-    let mut out = format!("▸ {}", insight.about);
-    let terms: Vec<String> = insight
-        .keywords_from_text
-        .iter()
-        .take(6)
-        .map(|(word, count)| format!("{word} ({count})"))
-        .collect();
-    if !terms.is_empty() {
-        out.push_str(&format!("\n\nTừ khóa: {}", terms.join(", ")));
+    match cached {
+        None => format!("{head}\n▸ Đang đọc nội dung…"),
+        Some(Err(_)) => format!("{head}\n▸ Không đọc được nội dung"),
+        Some(Ok(insight)) if !insight.is_textual() => {
+            format!("{head}\n▸ Không có lớp chữ (bản scan/ảnh)")
+        }
+        Some(Ok(insight)) => {
+            let mut out = format!("{head}\n▸ {}", insight.about);
+            let terms: Vec<String> = insight
+                .keywords_from_text
+                .iter()
+                .take(6)
+                .map(|(word, count)| format!("{word} ({count})"))
+                .collect();
+            if !terms.is_empty() {
+                out.push_str(&format!("\nTừ khóa: {}", terms.join(", ")));
+            }
+            for (index, sentence) in insight.summary.iter().enumerate() {
+                out.push_str(&format!("\n{}. {}", index + 1, sentence));
+            }
+            out
+        }
     }
-    for (index, sentence) in insight.summary.iter().enumerate() {
-        out.push_str(&format!("\n{}. {}", index + 1, sentence));
-    }
-    out
 }
 
 /// Starts the single background insight worker on first use. It reads one
@@ -2036,23 +1930,30 @@ fn drain_insight(ui: &Ui, state: &Rc<RefCell<AppState>>) {
             if gen != borrowed.insight_gen || borrowed.insight_path.as_ref() != Some(&path) {
                 continue;
             }
+            let files = borrowed.row_files.borrow().clone();
+            let selected: Vec<usize> = ui.list.selected_items();
+            let current = if selected.len() == 1 {
+                files
+                    .get(selected[0])
+                    .filter(|file| file.path == path)
+                    .cloned()
+            } else {
+                None
+            };
+            let Some(file) = current else {
+                continue;
+            };
             let text = match result {
                 Ok(insight) => {
-                    let rendered = insight_text(&insight);
+                    let rendered = insight_body(&file, Some(Ok(&insight)));
                     borrowed
                         .insight_cache
                         .insert(path.clone(), Rc::new(insight));
                     rendered
                 }
-                Err(_) => "▸ Không đọc được nội dung".to_string(),
+                Err(err) => insight_body(&file, Some(Err(&err))),
             };
-            let files = borrowed.row_files.borrow().clone();
-            let selected: Vec<usize> = ui.list.selected_items();
-            if selected.len() == 1 && files.get(selected[0]).is_some_and(|file| file.path == path) {
-                Some(text)
-            } else {
-                None
-            }
+            Some(text)
         };
         if let Some(text) = text {
             ui.detail_box.set_text_unix2dos(&text);
@@ -2066,10 +1967,9 @@ fn reset_detail_panel(ui: &Ui, state: &Rc<RefCell<AppState>>) {
         borrowed.insight_gen = borrowed.insight_gen.wrapping_add(1);
         borrowed.insight_path = None;
     }
-    let (value, path) = detail_summary(&[]);
+    let (value, path_line) = detail_summary(&[]);
     ui.detail_value.set_text(&value);
-    ui.detail_path.set_text(&path);
-    ui.detail_box.set_text("");
+    ui.detail_box.set_text_unix2dos(&path_line);
 }
 
 fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &FileReport) {
@@ -2329,9 +2229,9 @@ fn toggle_stats_band(ui: &Ui, state: &Rc<RefCell<AppState>>) {
         borrowed.stats_collapsed
     };
     ui.stats_toggle.set_text(if collapsed {
-        "Mở rộng ▼"
+        "Hiện tổng quan ▼"
     } else {
-        "Thu gọn ▲"
+        "Ẩn tổng quan ▲"
     });
     let (width, height) = ui.window.size();
     layout(ui, width as i32, height as i32, collapsed);
@@ -2787,10 +2687,13 @@ fn join_worker(state: &Rc<RefCell<AppState>>) {
 
 fn set_summary_values(ui: &Ui, pages: u64, a4_pages: f64, files: usize, errors: usize, size: u64) {
     ui.pages_value.set_text(&format_number(pages));
-    ui.a4_value.set_text(&format_a4(a4_pages));
-    ui.files_value.set_text(&format_number(files as u64));
-    ui.errors_value.set_text(&format_number(errors as u64));
-    ui.size_value.set_text(&format_bytes(size));
+    ui.stats_compact.set_text(&format!(
+        "{} tệp · {} lỗi · {} · {} A4",
+        format_number(files as u64),
+        format_number(errors as u64),
+        format_bytes(size),
+        format_a4(a4_pages)
+    ));
 }
 
 fn clear_summary(ui: &Ui) {
@@ -3105,7 +3008,8 @@ mod tests {
     }
 
     #[test]
-    fn insight_text_renders_full_card_for_the_box() {
+    fn insight_body_renders_full_card_for_the_box() {
+        let file = FileReport::test_file_sized("a.pdf", "a.pdf", Some(2), 100, None);
         let textual = DocumentInsight {
             about: "Tài liệu về X.".to_string(),
             word_count: 42,
@@ -3114,14 +3018,22 @@ mod tests {
             summary: vec!["Câu một.".to_string(), "Câu hai.".to_string()],
             ..DocumentInsight::default()
         };
-        let card = insight_text(&textual);
-        assert!(card.starts_with("▸ Tài liệu về X."));
+        let card = insight_body(&file, Some(Ok(&textual)));
+        assert!(card.contains("a.pdf"));
+        assert!(card.contains("▸ Tài liệu về X."));
         assert!(card.contains("Từ khóa: máy học (7), dữ liệu (3)"));
         assert!(card.contains("1. Câu một."));
         assert!(card.contains("2. Câu hai."));
 
+        let loading = insight_body(&file, None);
+        assert!(loading.contains("a.pdf"));
+        assert!(loading.contains("Đang đọc"));
+
         let scanned = DocumentInsight::default();
-        assert!(insight_text(&scanned).contains("scan"));
+        assert!(insight_body(&file, Some(Ok(&scanned))).contains("scan"));
+
+        let err = "hỏng".to_string();
+        assert!(insight_body(&file, Some(Err(&err))).contains("Không đọc được"));
     }
 
     #[test]
