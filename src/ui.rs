@@ -11,24 +11,35 @@ use std::thread::JoinHandle;
 
 use native_windows_gui as nwg;
 use nwg::{Event, EventData};
-use winapi::shared::windef::HWND;
+use winapi::ctypes::c_void;
+use winapi::shared::basetsd::{DWORD_PTR, UINT_PTR};
+use winapi::shared::minwindef::{LPARAM, LRESULT, UINT, WPARAM};
+use winapi::shared::windef::{HBRUSH, HDC, HFONT, HWND, RECT};
 use winapi::um::commctrl::{
-    CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NEWFONT, CDRF_NOTIFYITEMDRAW,
-    LVGF_GROUPID, LVGF_HEADER, LVGROUP, LVIF_GROUPID, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW,
-    LVM_ENABLEGROUPVIEW, LVM_GETITEMSTATE, LVM_GETNEXTITEM, LVM_INSERTGROUP, LVM_REMOVEALLGROUPS,
-    LVM_SETITEMSTATE, LVM_SETITEMW, LVNI_SELECTED, NMITEMACTIVATE, NMLVCUSTOMDRAW, NM_CUSTOMDRAW,
-    NM_DBLCLK, NM_RCLICK,
+    DefSubclassProc, SetWindowSubclass, CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT,
+    CDRF_NEWFONT, CDRF_NOTIFYITEMDRAW, CDRF_NOTIFYPOSTPAINT, CDRF_SKIPDEFAULT, HDITEMW, HDI_TEXT,
+    HDM_GETITEMCOUNT, HDM_GETITEMRECT, HDM_GETITEMW, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW,
+    LVM_ENABLEGROUPVIEW, LVM_GETITEMSTATE, LVM_GETNEXTITEM, LVM_REMOVEALLGROUPS, LVM_SETITEMSTATE,
+    LVNI_SELECTED, NMITEMACTIVATE, NMLVCUSTOMDRAW, NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK,
 };
 use winapi::um::shellapi::ShellExecuteW;
 use winapi::um::winbase::{GlobalAlloc, GlobalFree, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use winapi::um::winuser::{
-    AppendMenuW, CloseClipboard, CreatePopupMenu, DestroyMenu, EmptyClipboard, GetCursorPos,
-    GetFocus, GetSystemMetrics, OpenClipboard, PostMessageW, SendMessageW, SetClipboardData,
-    SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu, CF_UNICODETEXT, DLGC_WANTALLKEYS,
-    DLGC_WANTARROWS, DLGC_WANTCHARS, MF_SEPARATOR, MF_STRING, NMHDR, SM_CXSCREEN, SM_CYSCREEN,
-    SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, VK_F5, VK_RETURN, WM_GETDLGCODE, WM_KEYDOWN,
-    WM_NOTIFY, WM_NULL,
+use winapi::um::wingdi::{
+    CreateSolidBrush, DeleteObject, GetStockObject, RoundRect, SelectObject, SetBkColor, SetBkMode,
+    SetTextColor, NULL_PEN, TRANSPARENT,
 };
+use winapi::um::winuser::{
+    AppendMenuW, BeginPaint, CloseClipboard, CreatePopupMenu, DestroyMenu, DrawFocusRect,
+    DrawTextW, EmptyClipboard, EndPaint, FillRect, GetClientRect, GetCursorPos, GetFocus,
+    GetSystemMetrics, GetWindowTextW, InvalidateRect, IsWindowEnabled, OpenClipboard, PostMessageW,
+    SendMessageW, SetClipboardData, SetForegroundWindow, SetMenuDefaultItem, TrackMouseEvent,
+    TrackPopupMenu, CF_UNICODETEXT, DLGC_WANTALLKEYS, DLGC_WANTARROWS, DLGC_WANTCHARS, DT_CENTER,
+    DT_END_ELLIPSIS, DT_SINGLELINE, DT_VCENTER, MF_SEPARATOR, MF_STRING, NMHDR, SM_CXSCREEN,
+    SM_CYSCREEN, SW_SHOWNORMAL, TME_LEAVE, TPM_RETURNCMD, TPM_RIGHTBUTTON, VK_F5, VK_RETURN,
+    WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_ERASEBKGND, WM_GETDLGCODE, WM_GETFONT, WM_KEYDOWN,
+    WM_MOUSELEAVE, WM_MOUSEMOVE, WM_NOTIFY, WM_NULL, WM_PAINT,
+};
+use winapi::um::winuser::{PAINTSTRUCT, TRACKMOUSEEVENT, WM_CTLCOLORBTN};
 
 use pdf_tool::insight::DocumentInsight;
 use pdf_tool::report::{write_csv_report, write_html_report, VERSION};
@@ -42,6 +53,10 @@ const BOTTOM_BUTTONS_WIDTH: i32 = 411;
 const LIST_TOP: i32 = 280;
 const LIST_BOTTOM_SPACE: i32 = 76;
 
+/// `CDDS_POSTPAINT` is missing from winapi 0.3, so define it locally.
+#[allow(dead_code)]
+const CDDS_POSTPAINT_LOCAL: u32 = 0x0000_0002;
+
 const COL_STT: i32 = 40;
 const COL_FOLDER: i32 = 200;
 const COL_PAGES: i32 = 64;
@@ -51,21 +66,31 @@ const COL_STATUS: i32 = 140;
 const COL_PAGESIZE: i32 = 96;
 const COL_A4: i32 = 64;
 
-const ROOT_BG: [u8; 3] = [226, 244, 240];
-const ROOT_INK: [u8; 3] = [10, 79, 86];
-const LEVEL1_BG: [u8; 3] = [255, 243, 222];
-const LEVEL1_INK: [u8; 3] = [122, 75, 0];
-const LEVEL2_BG: [u8; 3] = [232, 241, 252];
-const LEVEL2_INK: [u8; 3] = [28, 79, 134];
-const LEVEL3_BG: [u8; 3] = [243, 237, 255];
-const LEVEL3_INK: [u8; 3] = [86, 55, 138];
-const ERROR_BG: [u8; 3] = [255, 235, 232];
-const ERROR_INK: [u8; 3] = [138, 28, 19];
+const ROOT_BG: [u8; 3] = [30, 52, 47];
+const ROOT_INK: [u8; 3] = [158, 221, 203];
+const LEVEL1_BG: [u8; 3] = [52, 39, 16];
+const LEVEL1_INK: [u8; 3] = [255, 200, 122];
+const LEVEL2_BG: [u8; 3] = [27, 37, 60];
+const LEVEL2_INK: [u8; 3] = [150, 194, 255];
+const LEVEL3_BG: [u8; 3] = [43, 33, 64];
+const LEVEL3_INK: [u8; 3] = [204, 180, 255];
+const ERROR_BG: [u8; 3] = [58, 26, 23];
+const ERROR_INK: [u8; 3] = [255, 142, 130];
 
-/// High-contrast ink used when the accessibility toggle is on. Backgrounds
-/// stay the same so folder levels remain distinguishable by colour.
-const HIGH_CONTRAST_INK: [u8; 3] = [17, 17, 17];
-const HIGH_CONTRAST_ERROR_INK: [u8; 3] = [122, 20, 0];
+/// High-contrast ink: pure white text on the same dark row backgrounds so
+/// folder levels stay distinguishable by colour.
+const HIGH_CONTRAST_INK: [u8; 3] = [255, 255, 255];
+const HIGH_CONTRAST_ERROR_INK: [u8; 3] = [255, 170, 158];
+
+/// Spotify-style chrome palette: near-black window, charcoal controls, one
+/// green accent reserved for the primary action.
+const WINDOW_BG: [u8; 3] = [18, 18, 18];
+const CONTROL_BG: [u8; 3] = [31, 31, 31];
+const CONTROL_HOVER_BG: [u8; 3] = [48, 48, 48];
+const TEXT_MAIN: [u8; 3] = [245, 245, 245];
+const TEXT_MUTED: [u8; 3] = [150, 150, 150];
+const ACCENT_GREEN: [u8; 3] = [30, 215, 106];
+const ACCENT_ON_GREEN: [u8; 3] = [6, 12, 8];
 
 /// Background/text colors for one row of the result list.
 #[derive(Clone, Copy)]
@@ -79,6 +104,13 @@ impl RowStyle {
         Self {
             depth: file.folder_depth(),
             error: !file.success(),
+        }
+    }
+
+    fn from_depth(depth: usize) -> Self {
+        Self {
+            depth,
+            error: false,
         }
     }
 
@@ -213,6 +245,9 @@ fn open_selected_row(owner: nwg::ControlHandle, state: &Rc<RefCell<AppState>>, l
         .get(index as usize)
         .cloned();
     if let Some(path) = path {
+        if path.as_os_str().is_empty() {
+            return;
+        }
         open_row_file(owner, &path);
     }
 }
@@ -309,7 +344,7 @@ unsafe fn select_list_row(list_handle: HWND, index: usize) {
 }
 
 /* ------------------------------------------------------------------------- */
-/* ListView folder groups (native collapsible headers)                       */
+/* ListView folder groups (header rows painted by custom draw)             */
 /* ------------------------------------------------------------------------- */
 
 /// Key identifying one folder group: `None` is the scanned root folder.
@@ -370,53 +405,397 @@ fn group_stats(folder: &Option<String>, files: &[&FileReport]) -> String {
 
 fn enable_group_view(list_handle: HWND) {
     unsafe {
-        SendMessageW(list_handle, LVM_ENABLEGROUPVIEW, 1, 0);
+        // Native group headers cannot follow the dark palette in classic
+        // mode, so keep grouping off: folders are shown as header rows
+        // painted by our own custom draw instead.
+        SendMessageW(list_handle, LVM_ENABLEGROUPVIEW, 0, 0);
     }
+}
+
+/// Turns off visual styles for a control so it renders in the classic way
+/// and honours the `WM_CTLCOLOR*` brushes. Used for checkboxes and text
+/// inputs where the themed painter would otherwise ignore our dark colors.
+fn disable_visual_style(hwnd: HWND) {
+    use winapi::um::uxtheme::SetWindowTheme;
+    unsafe {
+        let empty: [u16; 1] = [0];
+        SetWindowTheme(hwnd, empty.as_ptr(), std::ptr::null());
+    }
+}
+/// Darkens the result list: near-black background that our custom-drawn
+/// rows paint over. NOTE: we deliberately do NOT use the undocumented
+/// `DarkMode_Explorer` theme here — on systems where it silently fails it
+/// leaves a light theme active whose painting ignores `LVM_SETBKCOLOR`.
+/// Classic mode always honors the colors below.
+fn apply_dark_list(list_handle: HWND) {
+    const LVM_SETBKCOLOR: u32 = 0x1000 + 1;
+    const LVM_SETTEXTCOLOR: u32 = 0x1000 + 36;
+    const LVM_SETTEXTBKCOLOR: u32 = 0x1000 + 38;
+    unsafe {
+        SendMessageW(list_handle, LVM_SETBKCOLOR, 0, colorref(WINDOW_BG) as isize);
+        SendMessageW(
+            list_handle,
+            LVM_SETTEXTBKCOLOR,
+            0,
+            colorref(WINDOW_BG) as isize,
+        );
+        SendMessageW(
+            list_handle,
+            LVM_SETTEXTCOLOR,
+            0,
+            colorref(TEXT_MAIN) as isize,
+        );
+    }
+}
+
+/// Fills the list area below the last row with the window background so no
+/// light gap remains when the report has few rows. Runs on the post-paint
+/// pass, after the control painted everything else.
+unsafe fn paint_uncovered_area(list: HWND, hdc: HDC) {
+    const LVM_GETITEMCOUNT_MSG: u32 = 0x1000 + 4;
+    const LVM_GETITEMRECT_MSG: u32 = 0x1000 + 14;
+    const LVIR_BOUNDS_VALUE: i32 = 0;
+    let mut client: RECT = zeroed();
+    GetClientRect(list, &mut client);
+    let mut top = client.top;
+    let count = SendMessageW(list, LVM_GETITEMCOUNT_MSG, 0, 0);
+    if count > 0 {
+        let mut rect: RECT = zeroed();
+        rect.top = LVIR_BOUNDS_VALUE;
+        if SendMessageW(
+            list,
+            LVM_GETITEMRECT_MSG,
+            (count - 1) as usize,
+            &mut rect as *mut RECT as isize,
+        ) != 0
+            && rect.bottom > top
+        {
+            top = rect.bottom;
+        }
+    }
+    if top < client.bottom {
+        let area = RECT {
+            left: client.left,
+            top,
+            right: client.right,
+            bottom: client.bottom,
+        };
+        let brush = CreateSolidBrush(colorref(WINDOW_BG));
+        FillRect(hdc, &area, brush);
+        DeleteObject(brush as *mut c_void);
+    }
+}
+
+/// Owner-draws one header cell (dark background, light centered text) so the
+/// column headers never depend on the Windows theme.
+unsafe fn paint_dark_header_item(header: HWND, hdc: HDC, index: i32, area: &RECT) {
+    let bg = CreateSolidBrush(colorref(CONTROL_BG));
+    FillRect(hdc, area, bg);
+    DeleteObject(bg as _);
+
+    let mut caption: [u16; 128] = [0; 128];
+    let mut item: HDITEMW = zeroed();
+    item.mask = HDI_TEXT;
+    item.pszText = caption.as_mut_ptr();
+    item.cchTextMax = caption.len() as i32;
+    let has_text = SendMessageW(
+        header,
+        HDM_GETITEMW,
+        index as usize,
+        &mut item as *mut HDITEMW as isize,
+    ) != 0;
+
+    SetBkMode(hdc, TRANSPARENT as i32);
+    SetTextColor(hdc, colorref(TEXT_MAIN));
+    let font = SendMessageW(header, WM_GETFONT, 0, 0) as HFONT;
+    let previous = if !font.is_null() {
+        SelectObject(hdc, font as *mut c_void)
+    } else {
+        std::ptr::null_mut()
+    };
+    if has_text && caption[0] != 0 {
+        let len = caption
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(caption.len()) as i32;
+        let mut cell = *area;
+        DrawTextW(
+            hdc,
+            caption.as_ptr(),
+            len,
+            &mut cell,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+        );
+    }
+    if !previous.is_null() {
+        SelectObject(hdc, previous);
+    }
+    // Thin bottom edge so the header reads as a bar above the rows.
+    let mut edge = *area;
+    edge.top = edge.bottom - 1;
+    let line = CreateSolidBrush(colorref([70, 70, 70]));
+    FillRect(hdc, &edge, line);
+    DeleteObject(line as _);
+}
+
+/// Subclass id for the ListView column-header control. The header's parent
+/// is the list itself, so its paint requests never reach the window-level
+/// `WM_NOTIFY` hook reliably — subclassing paints it directly instead.
+const HEADER_SUBCLASS_ID: usize = 0x48445230;
+
+unsafe extern "system" fn dark_header_proc(
+    hwnd: HWND,
+    msg: UINT,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: UINT_PTR,
+    _data: DWORD_PTR,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return 1,
+        WM_PAINT => {
+            paint_dark_header_bar(hwnd);
+            return 0;
+        }
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
+/// Paints the whole column-header bar dark: background, centered light
+/// caption per column and a bottom rule. Runs in the header's own
+/// `WM_PAINT`, so it never depends on forwarded custom-draw messages.
+unsafe fn paint_dark_header_bar(header: HWND) {
+    let mut paint: PAINTSTRUCT = zeroed();
+    let hdc = BeginPaint(header, &mut paint);
+    if hdc.is_null() {
+        return;
+    }
+    let mut area: RECT = zeroed();
+    GetClientRect(header, &mut area);
+    let backdrop = CreateSolidBrush(colorref(CONTROL_BG));
+    FillRect(hdc, &area, backdrop);
+    DeleteObject(backdrop as *mut _);
+
+    SetBkMode(hdc, TRANSPARENT as i32);
+    SetTextColor(hdc, colorref(TEXT_MAIN));
+    let font = SendMessageW(header, WM_GETFONT, 0, 0) as HFONT;
+    let previous = if !font.is_null() {
+        SelectObject(hdc, font as *mut _)
+    } else {
+        std::ptr::null_mut()
+    };
+
+    let count = SendMessageW(header, HDM_GETITEMCOUNT, 0, 0);
+    if count > 0 {
+        for index in 0..count {
+            let mut rect: RECT = zeroed();
+            if SendMessageW(
+                header,
+                HDM_GETITEMRECT,
+                index as usize,
+                &mut rect as *mut RECT as isize,
+            ) == 0
+            {
+                continue;
+            }
+            let cell = CreateSolidBrush(colorref(CONTROL_BG));
+            FillRect(hdc, &rect, cell);
+            DeleteObject(cell as *mut _);
+
+            let mut caption: [u16; 128] = [0; 128];
+            let mut item: HDITEMW = zeroed();
+            item.mask = HDI_TEXT;
+            item.pszText = caption.as_mut_ptr();
+            item.cchTextMax = caption.len() as i32;
+            let has_text = SendMessageW(
+                header,
+                HDM_GETITEMW,
+                index as usize,
+                &mut item as *mut HDITEMW as isize,
+            ) != 0;
+            if has_text && caption[0] != 0 {
+                let len = caption
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(caption.len()) as i32;
+                let mut cell_rect = rect;
+                DrawTextW(
+                    hdc,
+                    caption.as_ptr(),
+                    len,
+                    &mut cell_rect,
+                    DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+                );
+            }
+            // Right divider between columns.
+            let mut edge = rect;
+            edge.left = edge.right - 1;
+            let line = CreateSolidBrush(colorref([70, 70, 70]));
+            FillRect(hdc, &edge, line);
+            DeleteObject(line as *mut _);
+        }
+    }
+
+    // Bottom rule separating the headers from the rows.
+    let mut bottom = area;
+    bottom.top = bottom.bottom - 1;
+    let rule = CreateSolidBrush(colorref([70, 70, 70]));
+    FillRect(hdc, &bottom, rule);
+    DeleteObject(rule as *mut _);
+
+    if !previous.is_null() {
+        SelectObject(hdc, previous);
+    }
+    EndPaint(header, &paint);
+}
+
+thread_local! {
+    /// Button currently under the cursor for pill hover highlighting.
+    static PILL_HOVERED: Cell<HWND> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// Subclass id shared by every pill button; the green primary variant is
+/// flagged through `dwRefData` instead so the id never clashes with NWG's
+/// own subclasses (different callback = different subclass slot anyway).
+const PILL_SUBCLASS_ID: usize = 0x50494C4C;
+
+/// Turns a stock push button into a Spotify-style pill: borderless rounded
+/// body, uppercase-feel bold label, green only for the primary action.
+/// Keyboard activation, enable state and E2E `BM_CLICK` keep working because
+/// only painting (plus hover tracking) is overridden.
+fn style_pill_button(button: &nwg::Button, primary: bool) {
+    if let Some(hwnd) = button.handle.hwnd() {
+        unsafe {
+            SetWindowSubclass(
+                hwnd,
+                Some(pill_button_proc),
+                PILL_SUBCLASS_ID,
+                primary as usize,
+            );
+        }
+    }
+}
+
+unsafe extern "system" fn pill_button_proc(
+    hwnd: HWND,
+    msg: UINT,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: UINT_PTR,
+    data: DWORD_PTR,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => return 1,
+        WM_MOUSEMOVE => {
+            let mut track = zeroed::<TRACKMOUSEEVENT>();
+            track.cbSize = size_of::<TRACKMOUSEEVENT>() as u32;
+            track.dwFlags = TME_LEAVE;
+            track.hwndTrack = hwnd;
+            TrackMouseEvent(&mut track);
+            PILL_HOVERED.with(|hovered| {
+                let previous = hovered.replace(hwnd);
+                if previous != hwnd && !previous.is_null() {
+                    InvalidateRect(previous, std::ptr::null(), 0);
+                }
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            });
+        }
+        WM_MOUSELEAVE => {
+            PILL_HOVERED.with(|hovered| {
+                if hovered.get() == hwnd {
+                    hovered.set(std::ptr::null_mut());
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+            });
+        }
+        WM_PAINT => {
+            paint_pill_button(hwnd, data != 0);
+            return 0;
+        }
+        _ => {}
+    }
+    DefSubclassProc(hwnd, msg, wparam, lparam)
+}
+
+unsafe fn paint_pill_button(hwnd: HWND, primary: bool) {
+    let mut paint: PAINTSTRUCT = zeroed();
+    let hdc = BeginPaint(hwnd, &mut paint);
+    let mut area: RECT = zeroed();
+    GetClientRect(hwnd, &mut area);
+    let width = area.right - area.left;
+    let height = area.bottom - area.top;
+
+    let enabled = IsWindowEnabled(hwnd) != 0;
+    let hovered = PILL_HOVERED.with(|hovered| hovered.get() == hwnd);
+    let background = if !enabled {
+        CONTROL_BG
+    } else if primary {
+        if hovered {
+            [52, 228, 122]
+        } else {
+            ACCENT_GREEN
+        }
+    } else if hovered {
+        CONTROL_HOVER_BG
+    } else {
+        CONTROL_BG
+    };
+    let ink = if !enabled {
+        TEXT_MUTED
+    } else if primary {
+        ACCENT_ON_GREEN
+    } else {
+        TEXT_MAIN
+    };
+
+    // Opaque neighbourhood first so the rounded corners blend in.
+    let parent = CreateSolidBrush(colorref(WINDOW_BG));
+    FillRect(hdc, &area, parent);
+    DeleteObject(parent as *mut _);
+    let body = CreateSolidBrush(colorref(background));
+    let border = GetStockObject(NULL_PEN as i32);
+    let previous_brush = SelectObject(hdc, body as *mut _);
+    let previous_pen = SelectObject(hdc, border);
+    RoundRect(hdc, 0, 0, width, height, height, height);
+    SelectObject(hdc, previous_pen);
+    SelectObject(hdc, previous_brush);
+    DeleteObject(body as *mut _);
+
+    let mut text: [u16; 256] = [0; 256];
+    GetWindowTextW(hwnd, text.as_mut_ptr(), text.len() as i32);
+    SetBkMode(hdc, TRANSPARENT as i32);
+    SetTextColor(hdc, colorref(ink));
+    let font = SendMessageW(hwnd, WM_GETFONT, 0, 0) as HFONT;
+    let previous_font = if !font.is_null() {
+        SelectObject(hdc, font as *mut _)
+    } else {
+        std::ptr::null_mut()
+    };
+    DrawTextW(
+        hdc,
+        text.as_ptr(),
+        -1,
+        &mut area,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+    );
+    if !previous_font.is_null() {
+        SelectObject(hdc, previous_font);
+    }
+    if GetFocus() == hwnd {
+        let mut focus = area;
+        focus.left += 5;
+        focus.top += 5;
+        focus.right -= 5;
+        focus.bottom -= 5;
+        DrawFocusRect(hdc, &focus);
+    }
+    EndPaint(hwnd, &paint);
 }
 
 fn clear_groups(list_handle: HWND) {
     unsafe {
         SendMessageW(list_handle, LVM_REMOVEALLGROUPS, 0, 0);
-    }
-}
-
-fn insert_folder_group(list_handle: HWND, group_id: i32, title: &str) -> bool {
-    // NOTE: collapsing is implemented by the app itself (rows of collapsed
-    // folders are simply not inserted; see rebuild_folder_groups) because
-    // LVM_SETGROUPINFO state changes are unreliable here. The header always
-    // shows the folder totals so a collapsed group still informs at a glance.
-    // Group headers therefore do not carry the native collapse chevron.
-    let mut title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-
-    unsafe {
-        let mut group: LVGROUP = zeroed();
-        group.cbSize = size_of::<LVGROUP>() as u32;
-        group.mask = LVGF_HEADER | LVGF_GROUPID;
-        group.pszHeader = title_wide.as_mut_ptr();
-        group.cchHeader = title_wide.len() as i32;
-        group.iGroupId = group_id;
-
-        SendMessageW(
-            list_handle,
-            LVM_INSERTGROUP,
-            group_id as usize,
-            &group as *const LVGROUP as isize,
-        ) != -1
-    }
-}
-
-fn set_row_group(list_handle: HWND, row: usize, group_id: i32) {
-    unsafe {
-        let mut item: LVITEMW = zeroed();
-        item.mask = LVIF_GROUPID;
-        item.iItem = row as i32;
-        item.iGroupId = group_id;
-        SendMessageW(
-            list_handle,
-            LVM_SETITEMW,
-            0,
-            &item as *const LVITEMW as isize,
-        );
     }
 }
 
@@ -484,6 +863,11 @@ struct Ui {
     /// Application icon (embedded from `assets/app.ico`). Kept alive for
     /// the whole lifetime of the window; dropping it would destroy the icon.
     _icon: Option<nwg::Icon>,
+    /// Solid GDI brushes backing the dark theme (`WM_CTLCOLOR*` returns
+    /// these). Created once per window and intentionally never freed: exactly
+    /// two GDI objects for the whole process lifetime.
+    window_brush: HBRUSH,
+    control_brush: HBRUSH,
 }
 
 /// Restored window size in logical pixels, limited to the primary monitor so
@@ -538,6 +922,9 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut folder_input)
         .map_err(|err| format!("Không tạo được ô đường dẫn: {err}"))?;
+    if let Some(hwnd) = folder_input.handle.hwnd() {
+        disable_visual_style(hwnd);
+    }
 
     let mut choose_button = nwg::Button::default();
     nwg::Button::builder()
@@ -565,6 +952,9 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut recursive_check)
         .map_err(|err| format!("Không tạo được tuỳ chọn quét: {err}"))?;
+    if let Some(hwnd) = recursive_check.handle.hwnd() {
+        disable_visual_style(hwnd);
+    }
 
     let mut auto_open_check = nwg::CheckBox::default();
     nwg::CheckBox::builder()
@@ -575,6 +965,9 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut auto_open_check)
         .map_err(|err| format!("Không tạo được tuỳ chọn mở báo cáo: {err}"))?;
+    if let Some(hwnd) = auto_open_check.handle.hwnd() {
+        disable_visual_style(hwnd);
+    }
 
     let mut scan_button = nwg::Button::default();
     nwg::Button::builder()
@@ -634,6 +1027,9 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut search_input)
         .map_err(|err| format!("Không tạo được ô tìm kiếm: {err}"))?;
+    if let Some(hwnd) = search_input.handle.hwnd() {
+        disable_visual_style(hwnd);
+    }
 
     let mut errors_only_check = nwg::CheckBox::default();
     nwg::CheckBox::builder()
@@ -644,6 +1040,9 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut errors_only_check)
         .map_err(|err| format!("Không tạo được tuỳ chọn lọc lỗi: {err}"))?;
+    if let Some(hwnd) = errors_only_check.handle.hwnd() {
+        disable_visual_style(hwnd);
+    }
 
     let mut compare_button = nwg::Button::default();
     nwg::Button::builder()
@@ -654,6 +1053,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .build(&mut compare_button)
         .map_err(|err| format!("Không tạo được nút so sánh: {err}"))?;
     compare_button.set_enabled(false);
+    style_pill_button(&compare_button, false);
 
     let mut stats_toggle = nwg::Button::default();
     nwg::Button::builder()
@@ -663,6 +1063,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut stats_toggle)
         .map_err(|err| format!("Không tạo được nút thu gọn tổng quan: {err}"))?;
+    style_pill_button(&stats_toggle, false);
 
     let mut collapse_button = nwg::Button::default();
     nwg::Button::builder()
@@ -673,6 +1074,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .build(&mut collapse_button)
         .map_err(|err| format!("Không tạo được nút thu gọn: {err}"))?;
     collapse_button.set_enabled(false);
+    style_pill_button(&collapse_button, false);
 
     let mut contrast_check = nwg::CheckBox::default();
     nwg::CheckBox::builder()
@@ -683,6 +1085,9 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut contrast_check)
         .map_err(|err| format!("Không tạo được tuỳ chọn tương phản: {err}"))?;
+    if let Some(hwnd) = contrast_check.handle.hwnd() {
+        disable_visual_style(hwnd);
+    }
 
     let mut list = nwg::ListView::default();
     nwg::ListView::builder()
@@ -698,6 +1103,7 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
     insert_columns(&list);
     if let Some(list_handle) = list.handle.hwnd() {
         enable_group_view(list_handle);
+        apply_dark_list(list_handle);
     }
 
     let mut status_label = nwg::Label::default();
@@ -758,6 +1164,8 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
 
     // Scrollable insight box. No `.flags(...)` here on purpose: overriding
     // the defaults would drop `WS_VISIBLE` and render an empty panel.
+    // A horizontal scrollbar is useless for wrapped readout text, so drop
+    // `WS_HSCROLL` afterwards (keep the vertical one for long summaries).
     let mut detail_box = nwg::TextBox::default();
     nwg::TextBox::builder()
         .text("")
@@ -768,6 +1176,28 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         .parent(&window)
         .build(&mut detail_box)
         .map_err(|err| format!("Không tạo được hộp tóm tắt chi tiết: {err}"))?;
+    if let Some(box_handle) = detail_box.handle.hwnd() {
+        unsafe {
+            use winapi::um::winuser::{
+                GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+                SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_HSCROLL,
+            };
+            let style = GetWindowLongW(box_handle, GWL_STYLE);
+            SetWindowLongW(box_handle, GWL_STYLE, style & !(WS_HSCROLL as i32));
+            SetWindowPos(
+                box_handle,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+    }
+    if let Some(hwnd) = detail_box.handle.hwnd() {
+        disable_visual_style(hwnd);
+    }
 
     // Embedded icon for the title bar and the taskbar. Failures are
     // non-fatal: the window simply keeps the default system icon.
@@ -781,6 +1211,21 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
             None
         }
     };
+
+    // Solid brushes backing the dark theme. They live as long as the
+    // window itself, so leaking exactly two GDI objects is acceptable and
+    // avoids use-after-free in paint handlers.
+    let window_brush = unsafe { CreateSolidBrush(colorref(WINDOW_BG)) };
+    let control_brush = unsafe { CreateSolidBrush(colorref(CONTROL_BG)) };
+
+    // Spotify-style pill buttons: borderless rounded bodies, green only for
+    // the primary scan action. See `style_pill_button`.
+    style_pill_button(&choose_button, false);
+    style_pill_button(&scan_button, true);
+    style_pill_button(&cancel_button, false);
+    style_pill_button(&open_button, false);
+    style_pill_button(&html_button, false);
+    style_pill_button(&csv_button, false);
 
     let ui = Ui {
         folder_label,
@@ -809,6 +1254,8 @@ fn build_ui(fonts: &Fonts, settings: &Settings) -> Result<Ui, String> {
         notice,
         window,
         _icon: app_icon,
+        window_brush,
+        control_brush,
     };
 
     let (width, height) = ui.window.size();
@@ -1701,10 +2148,18 @@ fn detail_summary(selected: &[&FileReport]) -> (String, String) {
 /// top summary sentences. Served from the cache when available, otherwise
 /// read in the background.
 fn update_detail_panel(ui: &Ui, state: &Rc<RefCell<AppState>>) {
-    let files = state.borrow().row_files.borrow().clone();
+    let borrowed = state.borrow();
+    let files = borrowed.row_files.borrow().clone();
+    let paths = borrowed.row_paths.borrow().clone();
+    drop(borrowed);
     let selected: Vec<usize> = ui.list.selected_items();
     let selected_files: Vec<&FileReport> = selected
         .iter()
+        .filter(|index| {
+            paths
+                .get(**index)
+                .is_some_and(|path| !path.as_os_str().is_empty())
+        })
         .filter_map(|index| files.get(*index))
         .collect();
     let (value, path_line) = detail_summary(&selected_files);
@@ -1879,6 +2334,47 @@ fn reset_detail_panel(ui: &Ui, state: &Rc<RefCell<AppState>>) {
     ui.detail_box.set_text_unix2dos(&path_line);
 }
 
+fn insert_group_header_row(ui: &Ui, state: &Rc<RefCell<AppState>>, title: &str, depth: usize) {
+    // Header rows are regular items so custom draw paints them dark like
+    // every other row. The empty path marks them inert: double-click,
+    // context menu and the detail panel skip them via the path guard.
+    {
+        let state = state.borrow();
+        state
+            .row_styles
+            .borrow_mut()
+            .push(RowStyle::from_depth(depth));
+        state.row_paths.borrow_mut().push(PathBuf::new());
+        state.row_files.borrow_mut().push(FileReport {
+            path: PathBuf::new(),
+            relative_path: String::new(),
+            page_count: None,
+            size_bytes: 0,
+            modified: None,
+            error: None,
+            pdf_version: None,
+            encrypted: false,
+            page_width_pt: None,
+            page_height_pt: None,
+            mixed_sizes: false,
+            rotated_pages: 0,
+            a4_pages: None,
+        });
+    }
+    let row = [
+        String::new(),
+        String::new(),
+        title.to_string(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ];
+    ui.list.insert_items_row(None, &row);
+}
+
 fn insert_file_row(ui: &Ui, state: &Rc<RefCell<AppState>>, index: usize, file: &FileReport) {
     let pages = file
         .page_count
@@ -2033,30 +2529,30 @@ fn rebuild_folder_groups(
 
     let mut visible = Vec::with_capacity(ordered.len());
     let mut display_index = 0usize;
-    for (group_index, (folder, folder_rows)) in ordered.iter().enumerate() {
-        let group_id = group_index as i32 + 1;
+    for (folder, folder_rows) in ordered.iter() {
         let key = folder.clone().unwrap_or_default();
         let title = group_title(folder, folder_name, folder_rows);
-        if !insert_folder_group(list_handle, group_id, &title) {
-            continue;
-        }
-        visible.push((key.clone(), group_id));
+        let depth = folder
+            .as_deref()
+            .map(|path| path.split('\\').filter(|part| !part.is_empty()).count())
+            .unwrap_or(0);
+        insert_group_header_row(ui, state, &title, depth);
+        visible.push((key.clone(), 0));
 
         if collapsed.contains(&key) {
             continue;
         }
         for file in folder_rows {
             insert_file_row(ui, state, display_index + 1, file);
-            set_row_group(list_handle, display_index, group_id);
             display_index += 1;
         }
     }
 
-    // Win32 does not paint group headers when the view holds no items at
-    // all, so a fully collapsed view would look broken. Show one inert
-    // placeholder row instead; it carries no path or style, so double-click,
-    // context menu and Enter safely ignore it (all guarded by row_paths).
-    if display_index == 0 {
+    // When the filter hides every file (or there is nothing to show),
+    // keep one inert placeholder row so the list never looks broken.
+    // Collapsed folders still show their header rows above, so no
+    // placeholder is needed in that case.
+    if ordered.is_empty() {
         let row = [
             "—".to_string(),
             String::new(),
@@ -2283,24 +2779,79 @@ fn install_window_hooks(
     row_styles: Rc<RefCell<Vec<RowStyle>>>,
     row_paths: Rc<RefCell<Vec<PathBuf>>>,
     high_contrast: Rc<Cell<bool>>,
-) -> Result<nwg::RawEventHandler, String> {
+) -> Result<Vec<nwg::RawEventHandler>, String> {
     let list_handle = ui
         .list
         .handle
         .hwnd()
         .ok_or_else(|| "Không lấy được handle của bảng kết quả.".to_string())?;
     let owner = ui.window.handle;
+    // Header control for dark column headers. The header's parent is the
+    // list itself, so subclass it and paint `WM_PAINT` directly instead of
+    // relying on forwarded custom-draw messages.
+    const LVM_GETHEADER: u32 = 0x1000 + 31;
+    let header_handle = unsafe { SendMessageW(list_handle, LVM_GETHEADER, 0, 0) as HWND };
+    if !header_handle.is_null() {
+        unsafe {
+            SetWindowSubclass(header_handle, Some(dark_header_proc), HEADER_SUBCLASS_ID, 0);
+        }
+    }
+    let window_brush = ui.window_brush;
+    let control_brush = ui.control_brush;
 
-    nwg::bind_raw_event_handler(
+    let main_hook = nwg::bind_raw_event_handler(
         &ui.window.handle,
         0x10001,
-        move |_hwnd, msg, _wparam, lparam| {
+        move |_hwnd, msg, wparam, lparam| {
+            // Dark theme: paint the window itself near-black and answer the
+            // `WM_CTLCOLOR*` queries of labels, checkboxes and edits with
+            // matching brushes plus light text.
+            unsafe {
+                if msg == WM_ERASEBKGND {
+                    let hdc = wparam as HDC;
+                    let mut area: RECT = zeroed();
+                    GetClientRect(_hwnd, &mut area);
+                    FillRect(hdc, &area, window_brush);
+                    return Some(1);
+                }
+                if msg == WM_CTLCOLORSTATIC || msg == WM_CTLCOLOREDIT || msg == WM_CTLCOLORBTN {
+                    let hdc = wparam as HDC;
+                    SetTextColor(hdc, colorref(TEXT_MAIN));
+                    if msg == WM_CTLCOLOREDIT {
+                        SetBkColor(hdc, colorref(CONTROL_BG));
+                        return Some(control_brush as isize);
+                    }
+                    SetBkColor(hdc, colorref(WINDOW_BG));
+                    return Some(window_brush as isize);
+                }
+            }
+
             if msg != WM_NOTIFY || lparam == 0 {
                 return None;
             }
 
             unsafe {
                 let header = &*(lparam as *const NMHDR);
+                if header.hwndFrom == header_handle {
+                    // Dark column headers: draw them ourselves so the look
+                    // does not depend on the Windows theme at all.
+                    if header.code == NM_CUSTOMDRAW {
+                        let draw = &mut *(lparam as *mut NMLVCUSTOMDRAW);
+                        if draw.nmcd.dwDrawStage == CDDS_PREPAINT {
+                            return Some(CDRF_NOTIFYITEMDRAW);
+                        }
+                        if draw.nmcd.dwDrawStage == CDDS_ITEMPREPAINT {
+                            paint_dark_header_item(
+                                header.hwndFrom,
+                                draw.nmcd.hdc,
+                                draw.nmcd.dwItemSpec as i32,
+                                &draw.nmcd.rc,
+                            );
+                            return Some(CDRF_SKIPDEFAULT);
+                        }
+                    }
+                    return None;
+                }
                 if header.hwndFrom != list_handle {
                     return None;
                 }
@@ -2309,7 +2860,15 @@ fn install_window_hooks(
                     NM_CUSTOMDRAW => {
                         let draw = &mut *(lparam as *mut NMLVCUSTOMDRAW);
                         if draw.nmcd.dwDrawStage == CDDS_PREPAINT {
-                            return Some(CDRF_NOTIFYITEMDRAW);
+                            // Ask for per-item and final-pass notifications.
+                            // The post-paint pass fills the uncovered area
+                            // below the last row so no light gap remains.
+                            return Some(CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT);
+                        }
+
+                        if draw.nmcd.dwDrawStage == CDDS_POSTPAINT_LOCAL {
+                            paint_uncovered_area(list_handle, draw.nmcd.hdc);
+                            return Some(CDRF_DODEFAULT);
                         }
 
                         if draw.nmcd.dwDrawStage == CDDS_ITEMPREPAINT {
@@ -2345,6 +2904,9 @@ fn install_window_hooks(
                         if item.iItem >= 0 {
                             let path = row_paths.borrow().get(item.iItem as usize).cloned();
                             if let Some(path) = path {
+                                if path.as_os_str().is_empty() {
+                                    return Some(0);
+                                }
                                 open_row_file(owner, &path);
                                 return Some(0);
                             }
@@ -2355,6 +2917,9 @@ fn install_window_hooks(
                         if item.iItem >= 0 {
                             let path = row_paths.borrow().get(item.iItem as usize).cloned();
                             if let Some(path) = path {
+                                if path.as_os_str().is_empty() {
+                                    return Some(0);
+                                }
                                 select_list_row(list_handle, item.iItem as usize);
                                 show_row_menu(owner, &path);
                                 return Some(0);
@@ -2368,7 +2933,28 @@ fn install_window_hooks(
             None
         },
     )
-    .map_err(|err| format!("Không tạo được bộ vẽ tùy chỉnh cho cửa sổ: {err}"))
+    .map_err(|err| format!("Không tạo được bộ vẽ tùy chỉnh cho cửa sổ: {err}"))?;
+
+    // Dark backdrop for the list: fills the background on erase so no
+    // light gap flashes through while scrolling or resizing.
+    let erase =
+        nwg::bind_raw_event_handler(&ui.list.handle, 0x10003, move |hwnd, msg, wparam, _| {
+            if msg == WM_ERASEBKGND {
+                unsafe {
+                    let hdc = wparam as HDC;
+                    let mut area: RECT = zeroed();
+                    GetClientRect(hwnd, &mut area);
+                    let backdrop = CreateSolidBrush(colorref(WINDOW_BG));
+                    FillRect(hdc, &area, backdrop);
+                    DeleteObject(backdrop as *mut c_void);
+                    return Some(1);
+                }
+            }
+            None
+        })
+        .map_err(|err| format!("Không tạo được bộ vẽ nền cho bảng: {err}"))?;
+
+    Ok(vec![main_hook, erase])
 }
 
 /// Binds F5 (scan the selected folder again) and Enter (open the selected
@@ -2762,11 +3348,11 @@ pub fn run(initial_folder: Option<PathBuf>) {
     let row_styles = Rc::clone(&state.borrow().row_styles);
     let row_paths = Rc::clone(&state.borrow().row_paths);
     let contrast_cell = Rc::clone(&state.borrow().contrast_cell);
-    let paint_handler = match install_window_hooks(&ui, row_styles, row_paths, contrast_cell) {
-        Ok(handler) => Some(handler),
+    let paint_handlers = match install_window_hooks(&ui, row_styles, row_paths, contrast_cell) {
+        Ok(handlers) => handlers,
         Err(err) => {
             eprintln!("{err}");
-            None
+            Vec::new()
         }
     };
     let shortcut_handlers = install_shortcuts(&ui, &state);
@@ -2778,8 +3364,8 @@ pub fn run(initial_folder: Option<PathBuf>) {
     ui.scan_button.set_focus();
     nwg::dispatch_thread_events();
     nwg::unbind_event_handler(&handler);
-    if let Some(handler) = &paint_handler {
-        let _ = nwg::unbind_raw_event_handler(handler);
+    for paint_handler in &paint_handlers {
+        let _ = nwg::unbind_raw_event_handler(paint_handler);
     }
     for handler in &shortcut_handlers {
         let _ = nwg::unbind_raw_event_handler(handler);
@@ -2906,7 +3492,7 @@ mod tests {
     }
 
     #[test]
-    fn high_contrast_uses_near_black_text_on_level_backgrounds() {
+    fn high_contrast_uses_white_text_on_dark_backgrounds() {
         let root = RowStyle::from_file(&file("root.pdf", None));
         let level1 = RowStyle::from_file(&file(r"A\one.pdf", None));
         let error = RowStyle::from_file(&file(r"A\broken.pdf", Some("hỏng")));

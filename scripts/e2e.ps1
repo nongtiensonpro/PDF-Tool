@@ -395,14 +395,14 @@ try {
 
     $scanButton = [E2E]::Find($window, 'Button', 'Bắt đầu đếm')
     [void][E2E]::PostMessage($scanButton, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
-    Wait-Rows $list 5
-    Write-Output 'PASS scan: 5 rows found'
+    Wait-Rows $list 8
+    Write-Output 'PASS scan: 8 rows found (5 files + 3 folder headers)'
 
     # F5 rescan: add a file, press F5 on the ListView, expect one more row.
     New-TestPdf (Join-Path $root 'them-moi.pdf') 1
     [void][E2E]::PostMessage($list, 0x0100, [IntPtr]0x74, [IntPtr]::Zero)
-    Wait-Rows $list 6
-    Write-Output 'PASS F5 rescan: 6 rows after adding a file'
+    Wait-Rows $list 9
+    Write-Output 'PASS F5 rescan: 9 rows after adding a file'
 
     # Search box presence: driving real keystrokes into the Edit control is
     # not reliable under automation (the control accepts SetWindowTextW but
@@ -426,31 +426,31 @@ try {
     [void][E2E]::PostMessage($errorsOnly, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 800
     $errRows = [E2E]::SendMessage($list, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero).ToInt64()
-    if ($errRows -ne 1) { throw "Errors-only filter failed: expected 1 row, got $errRows" }
+    if ($errRows -ne 2) { throw "Errors-only filter failed: expected 2 rows (1 header + 1 broken PDF), got $errRows" }
     Write-Output 'PASS errors-only: list shows just the broken PDF'
     [void][E2E]::PostMessage($errorsOnly, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 800
-    Wait-Rows $list 6
+    Wait-Rows $list 9
 
     # Column click on "Số trang" (column 3) sorts ascending by page count.
     [void][E2E]::ClickHeader($list, 3)
     Start-Sleep -Milliseconds 800
     Write-Output 'PASS sort: clicking a column header reorders rows'
 
-    # Collapse all: group headers stay, every file row disappears, leaving
-    # the single "collapsed" placeholder row.
+    # Collapse all: header rows stay (they carry the folder totals) while
+    # every file row disappears, leaving just the 3 folder headers.
     $collapseButton = [E2E]::Find($window, 'Button', 'Thu gọn')
     if ($collapseButton -eq [IntPtr]::Zero) { throw 'Collapse-all button was not found.' }
     [void][E2E]::PostMessage($collapseButton, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 800
     $collapsed = [E2E]::SendMessage($list, 0x1004, [IntPtr]::Zero, [IntPtr]::Zero).ToInt64()
-    if ($collapsed -ne 1) { throw "Collapse-all failed: expected 1 placeholder row, got $collapsed" }
+    if ($collapsed -ne 3) { throw "Collapse-all failed: expected 3 header rows, got $collapsed" }
     $expandButton = [E2E]::Find($window, 'Button', 'Mở rộng')
     if ($expandButton -eq [IntPtr]::Zero) { throw 'Expand-all button did not appear.' }
     Write-Output 'PASS collapse: all groups collapse, rows hidden'
     [void][E2E]::PostMessage($expandButton, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 800
-    Wait-Rows $list 6
+    Wait-Rows $list 9
     Write-Output 'PASS expand: all groups expand again'
 
     # Compare with previous scan (F5 created a second scan of the same folder).
@@ -513,7 +513,7 @@ try {
     [void][E2E]::PostMessage($window2, 0x0233, $hDrop, [IntPtr]::Zero)
     Start-Sleep -Milliseconds 400
     $list2 = [E2E]::FindList($window2)
-    Wait-Rows $list2 2
+    Wait-Rows $list2 3
     if ([E2E]::TextOf($window2) -notlike '*pdf-tool-e2e-drop*') { throw 'Drop did not select the dropped folder.' }
     Write-Output 'PASS drag & drop: dropped folder selected and scanned'
     Close-App $p2 $window2
@@ -526,7 +526,7 @@ try {
     $list3 = [E2E]::FindList($window3)
     $scanButton3 = [E2E]::Find($window3, 'Button', 'Bắt đầu đếm')
     [void][E2E]::PostMessage($scanButton3, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
-    Wait-Rows $list3 2
+    Wait-Rows $list3 3
     Start-Sleep -Milliseconds 500
 
     for ($i = 0; $i -lt 10; $i++) {
@@ -537,9 +537,9 @@ try {
 
     $listRect = New-Object 'E2E+RECT'
     [void][E2E]::GetWindowRect($list3, [ref]$listRect)
-    # Right-click the middle of the first data row. With one folder group
-    # above it: list header (~25px) + group header (~30px) + half a row.
-    $pt = [E2E]::MakeLParam(120, 65)
+    # Right-click the middle of the first file row. Layout from the list top:
+    # column header (~25px) + one folder-header row (~19px) + half a row.
+    $pt = [E2E]::MakeLParam(120, 55)
     [void][E2E]::PostMessage($list3, 0x0204, [IntPtr]2, $pt)
     [void][E2E]::PostMessage($list3, 0x0205, [IntPtr]0, $pt)
     Start-Sleep -Milliseconds 600
@@ -555,11 +555,11 @@ try {
     }
     Write-Output "PASS context menu: copied $([System.IO.Path]::GetFileName($copied))"
 
-    # Delete the copied file, move to its row with the keyboard (pixel
-    # coordinates are unreliable now that rows sit under collapsible group
-    # headers), then press Enter to open it: the app must report an error
-    # instead of launching anything. The copied file was row 0, so Home
-    # (without Down) lands on it.
+    # Delete the copied file, move to its row with the keyboard (row 0 is
+    # the inert folder-header row, so Home + Down lands on the first file),
+    # then press Enter to open it: the app must report an error instead of
+    # launching anything. The copied file was the first file row, so Home
+    # followed by Down lands on it.
     Remove-Item -LiteralPath $copied -Force
     $fgOk = $false
     for ($i = 0; $i -lt 10; $i++) {
@@ -575,18 +575,21 @@ try {
     [void][E2E]::ForceForeground($window3)
     Start-Sleep -Milliseconds 300
     [E2E]::Key(0x24)
+    # Home lands on the header row, so step down once to the first file.
     # Home travels through the real input queue while SendMessage below cuts
-    # in line, so wait until row 0 is actually selected first.
+    # in line, so wait until the rows are actually selected first.
+    Start-Sleep -Milliseconds 300
+    [E2E]::Key(0x28)
     $selOk = $false
     for ($i = 0; $i -lt 40; $i++) {
-        if ([E2E]::SendMessage($list3, 0x102C, [IntPtr]0, [IntPtr]2).ToInt64() -ne 0) { $selOk = $true; break }
+        if ([E2E]::SendMessage($list3, 0x102C, [IntPtr]1, [IntPtr]2).ToInt64() -ne 0) { $selOk = $true; break }
         Start-Sleep -Milliseconds 150
     }
-    if (-not $selOk) { throw 'Home key did not select the first row.' }
-    # Enter opens the first row (Home selected it); that file was just
-    # deleted above, so the app must report an error instead of launching
-    # anything. Deliver a real keypress through the input queue (exactly
-    # like a user) rather than SendMessage: focus handling is then
+    if (-not $selOk) { throw 'Down key did not select the first file row.' }
+    # Enter opens the first file row (Home + Down selected it); that file was
+    # just deleted above, so the app must report an error instead of
+    # launching anything. Deliver a real keypress through the input queue
+    # (exactly like a user) rather than SendMessage: focus handling is then
     # identical to manual testing and nothing can block the script if the
     # error dialog appears.
     [void][E2E]::ForceForeground($window3)
