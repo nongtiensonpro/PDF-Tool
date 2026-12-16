@@ -44,11 +44,6 @@ rồi đối chiếu với `SHA256SUMS.txt` đính kèm trong release.
   `x86_64-pc-windows-gnu`).
 - Không cần cài thêm runtime; bản release là một tệp `.exe` độc lập (~2,5 MB),
   có biểu tượng riêng trên thanh tiêu đề và thanh tác vụ.
-- Giao diện tối (dark theme) lấy cảm hứng từ Spotify: nền near-black `#121212`,
-  chữ trắng, nút pill bo tròn — nút hành động chính màu xanh lá `#1ed760`.
-  Từng cấp thư mục giữ một tông màu riêng trên nền tối để phân cấp cha–con
-  ngay trong bóng tối. Tuỳ chọn **Chữ tương phản cao** chuyển chữ thành trắng
-  tinh cho dễ đọc tối đa.
 - Giao diện tự thích ứng với tỉ lệ hiển thị (DPI) của Windows, tự giãn bố cục khi
   thay đổi kích thước hoặc phóng to cửa sổ.
 
@@ -132,8 +127,10 @@ tiếp. Mọi hoạt động đều offline, không gọi mạng.
    - **Nháy đúp** hoặc **Enter** trên một hàng để mở tệp PDF bằng ứng dụng
      mặc định.
    - **Nháy chuột phải** để mở tệp, mở thư mục chứa tệp hoặc sao chép đường dẫn.
-   - Ô **Chữ tương phản cao** chuyển toàn bộ chữ trong bảng sang trắng tinh trên
-     nền tối (dễ đọc tối đa, vẫn phân biệt cấp thư mục bằng màu nền).
+   - Ô **Chữ tương phản cao** đổi chữ trong bảng sang đen đậm trên nền màu
+     cấp thư mục (dễ đọc hơn, vẫn phân biệt cấp bằng màu nền).
+    - Ô **Chữ tương phản cao** đổi chữ trong bảng sang đen đậm trên nền màu
+      cấp thư mục (dễ đọc hơn, vẫn phân biệt cấp bằng màu nền).
 7. Nhấn **So sánh với lần trước…** sau lần quét thứ hai trở đi để xem tệp nào
    được thêm/mất/đổi số trang so với lần quét trước cùng thư mục. Lịch sử các
    lần quét được lưu tại `%APPDATA%\PDF Tool\history.jsonl` (tối đa 200 dòng).
