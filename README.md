@@ -32,7 +32,7 @@ Vào mục **Releases** của repo GitHub để tải ZIP portable mới nhất
 Kiểm tra toàn vẹn file sau khi tải:
 
 ```powershell
-certutil -hashfile PDF-Tool-v0.1.0-win64.zip SHA256
+certutil -hashfile PDF-Tool-v0.2.0-win64.zip SHA256
 ```
 
 rồi đối chiếu với `SHA256SUMS.txt` đính kèm trong release.

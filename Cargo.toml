@@ -1,6 +1,6 @@
 [package]
 name = "pdf-tool"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Ứng dụng Windows đếm số trang PDF trong một thư mục và xuất báo cáo chi tiết"
 license = "MIT"
